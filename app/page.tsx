@@ -42,10 +42,11 @@ import { MasteryTrialGame } from "./mastery-trial-game";
 import {
   cumulativeXpForLevel,
   HARDCORE_SCORE_MULTIPLIER,
+  HARD_SCORE_MULTIPLIER,
+  HARD_STARTING_HEARTS,
   endlessCharacter,
   isOlderProgression,
   mergeModeOwnership,
-  MODE_UNLOCKS,
   type EndlessMode,
 } from "./progression-rules";
 import {
@@ -58,6 +59,7 @@ import {
   type PullProfile,
 } from "./extraction-rules";
 import { ExtractionBoxCards } from "./extraction-box-cards";
+import { PLAYTIME, accountCharacterAvailable, playtimeLabel } from "./account-playtime";
 import { LevelProgress } from "./level-progress";
 import { DuelHub, MatchSetupPanel, type SetupView } from "./duel-menus";
 import {
@@ -501,6 +503,7 @@ type PlayerProgression = {
   xp_required: number;
   lifetime_xp: number;
   completed_runs: number;
+  gameplay_seconds: number;
   ranked_unlocked: boolean;
   ranked_purchased: boolean;
   casual_unlocked?: boolean;
@@ -1331,6 +1334,7 @@ const ATTACK_COIN_SPAWN_CHANCE = 0.27;
 
 const GAME_MODE_RULES = {
   normal: { scoreMultiplier: 1, hazardLaneLimit: MAX_HAZARD_LANES },
+  hard: { scoreMultiplier: HARD_SCORE_MULTIPLIER, hazardLaneLimit: 3 },
   hardcore: { scoreMultiplier: HARDCORE_SCORE_MULTIPLIER, hazardLaneLimit: 3 },
 } as const satisfies Record<
   GameMode,
@@ -1343,6 +1347,7 @@ const createEmptyPlayerProgression = (): PlayerProgression => ({
   xp_required: getCumulativeXpForLevel(1),
   lifetime_xp: 0,
   completed_runs: 0,
+  gameplay_seconds: 0,
   ranked_unlocked: false,
   ranked_purchased: false,
   progression_version: 0,
@@ -2235,6 +2240,7 @@ function SkywayGame() {
           0,
           Math.floor(Number(payload.completed_runs) || 0),
         ),
+        gameplay_seconds: Math.min(PLAYTIME.full, Math.max(0, Math.floor(Number(payload.gameplay_seconds) || 0))),
         ranked_unlocked: payload.ranked_unlocked === true,
         ranked_purchased: payload.ranked_purchased === true,
         casual_unlocked: payload.casual_unlocked === true,
@@ -2264,6 +2270,9 @@ function SkywayGame() {
         progressionOwnerUserIdRef.current = requestUserId;
         return {
           ...nextProgression,
+          gameplay_seconds: belongsToCurrentAccount
+            ? Math.max(current.gameplay_seconds, nextProgression.gameplay_seconds)
+            : nextProgression.gameplay_seconds,
           ...mergeModeOwnership(belongsToCurrentAccount ? current : null, payload),
         };
       });
@@ -2549,7 +2558,7 @@ function SkywayGame() {
   const activeLaneCount = activeMapRules.laneCount;
   const activeCenterLane = Math.floor(activeLaneCount / 2);
   const healingEnabled =
-    !hardcoreDuel && activeMapRules.health.healingMultiplier > 0;
+    mode === "normal" && activeMapRules.health.healingMultiplier > 0;
   const activeMapGuide = MAP_GUIDES[activeMapId];
   const soundedCurrentsRef = useRef(new Set<number>());
   useEffect(() => {
@@ -2681,16 +2690,25 @@ function SkywayGame() {
     isAdmin,
     testModeEnabled: effectiveCharacterTestMode,
   };
+  const gameplaySeconds = playerProgression.gameplay_seconds;
+  const socialAvailable = !guest && gameplaySeconds >= PLAYTIME.social;
+  const rankedAvailable = !guest && gameplaySeconds >= PLAYTIME.ranked;
+  const advancedAvailable = !guest && gameplaySeconds >= PLAYTIME.full;
+  const canBrowseCharacter = useCallback(
+    (key: string) => guest || accountCharacterAvailable(key, advancedAvailable),
+    [guest, advancedAvailable],
+  );
   const canUseCharacter = useCallback(
     (characterKey?: string | null) =>
       (isOnlineVersus &&
         versusMode === "rng" &&
         characterKey === rngAssignedCharacterRef.current) ||
-      isCharacterAvailable(isCharacterOwned(unlocks, characterKey), {
-        isAdmin,
-        testModeEnabled: effectiveCharacterTestMode,
-      }),
-    [effectiveCharacterTestMode, isAdmin, unlocks, isOnlineVersus, versusMode],
+      (Boolean(characterKey && canBrowseCharacter(characterKey)) &&
+        isCharacterAvailable(isCharacterOwned(unlocks, characterKey), {
+          isAdmin,
+          testModeEnabled: effectiveCharacterTestMode,
+        })),
+    [canBrowseCharacter, effectiveCharacterTestMode, isAdmin, unlocks, isOnlineVersus, versusMode],
   );
   // Match choices are separate from the account's saved Endless loadout.
   // Inventory/auth refreshes must not overwrite a confirmed 1v1 pick.
@@ -2719,7 +2737,9 @@ function SkywayGame() {
     equippedCharacter) as CharacterKey;
   const activeLegacyCharacter=overhaulCharacter(activeCharacter)?.legacyRuntime || ["medic_oracle","runner_horizon","runner_ranger","misc_tinker"].includes(activeCharacter) || (masteries.account.quests[activeCharacter as MasteryKey]?.mastered && masteries.account.quests[activeCharacter as MasteryKey]?.masteryEnabled) ? activeCharacter : "__overhaul__";
   const activeClass = getCharacterClassKey(activeCharacter);
-  const ownedCharacterKeys = useMemo(()=>CHARACTER_ROSTER.filter(c => isCharacterOwned(unlocks,c.key)).map(c => c.key),[unlocks]);
+  const ownedCharacterKeys = useMemo(() => CHARACTER_ROSTER
+    .filter(character => canBrowseCharacter(character.key) && isCharacterOwned(unlocks, character.key))
+    .map(character => character.key), [canBrowseCharacter, unlocks]);
   const masteryCharacter=running&&overhaulRef.current?overhaulRef.current.originalKey:activeCharacter;
   const mastered = activeCharacter===masteryCharacter && !!masteries.account.quests[masteryCharacter as MasteryKey]?.mastered && !!masteries.account.quests[masteryCharacter as MasteryKey]?.masteryEnabled;
   const flairEffects = getFlairEffects(mastered ? {key:activeCharacter,name:"",characterName:"",scoreBonus:0.03} : null, activeCharacter,mastered,hearts,getCharacterMaxHearts(activeCharacter,activeClass));
@@ -2851,8 +2871,8 @@ function SkywayGame() {
         baseCharacterMaxHearts,
       )
     : { startingHp: baseStartingHearts, maxHp: baseCharacterMaxHearts };
-  const startingHearts = mode === "hardcore" ? 1 : mapHealth.startingHp;
-  const localMaxHearts = mode === "hardcore" ? 1 : mapHealth.maxHp;
+  const startingHearts = mode === "normal" ? mapHealth.startingHp : mode === "hard" ? HARD_STARTING_HEARTS : 1;
+  const localMaxHearts = mode === "normal" ? mapHealth.maxHp : startingHearts;
   const echoKnowingBenefits = getEchoKnowingBenefits(
     echoKnowingState,
     echoQuestState.mirrorShards,
@@ -3064,6 +3084,7 @@ function SkywayGame() {
           if(Number.isSafeInteger(actualGems)&&actualGems>=0){gemsRef.current=actualGems;setGems(actualGems);}
           if(Number.isSafeInteger(actualDust)&&actualDust>=0)setStardust(actualDust);
           applyProgressionPayload(data, awardUserId);
+          void refreshProgression(awardUserId);
           if (progressionRunIdRef.current === runId) setRunXpTotal(
             Math.max(
               0,
@@ -3108,7 +3129,7 @@ function SkywayGame() {
       if (progressionAwardPromiseRef.current === pendingAward)
         progressionAwardPromiseRef.current = null;
     });
-  }, [applyProgressionPayload, guest, over, playScope, progressionRunVersion,endMasterySession]);
+  }, [applyProgressionPayload, guest, over, playScope, progressionRunVersion, endMasterySession, refreshProgression]);
   useEffect(()=>{
     if(!authReady||guest||running||!userIdRef.current)return;
     const uid=userIdRef.current;
@@ -4352,7 +4373,7 @@ function SkywayGame() {
         runBaseStartingHearts,
         getCharacterMaxHearts(runCharacter, runClass),
       );
-      const runStartingHearts = mode === "normal" ? runMapHealth.startingHp : 1;
+      const runStartingHearts = mode === "normal" ? runMapHealth.startingHp : mode === "hard" ? HARD_STARTING_HEARTS : 1;
       const runCenterLane = Math.floor(runMapRules.laneCount / 2);
       resetVersusClientSync();
       incomingAttacksRef.current = [];
@@ -4425,7 +4446,7 @@ function SkywayGame() {
       resetCharacterAbilityState();
       overhaulRef.current?.close();
       overhaulRef.current=new OverhaulRuntime({key:runCharacter,owned:ownedCharacterKeys,online:mapOverride!==undefined&&isOnlineVersus,laneCount:runMapRules.laneCount,map:runMapId,opponentKey:versusOpponentCharacter||undefined,legalKeys:OVERHAUL_CHARACTERS.filter(c=>isCharacterClassAllowed(runMapId,c.classKey)).map(c=>c.key)});
-      overhaulRef.current.synchronize(runStartingHearts,mode==="hardcore"?1:runMapHealth.maxHp,runCenterLane);
+      overhaulRef.current.synchronize(runStartingHearts,mode === "normal" ? runMapHealth.maxHp : runStartingHearts,runCenterLane);
       overhaulRewardRef.current={gems:0,stardust:0};overhaulNextWaveRef.current=null;setOverhaulChallenge(null);
 
       recordMastery({type:"run-start"});
@@ -7980,30 +8001,25 @@ function SkywayGame() {
       guest ||
       rankedUnlockBusy ||
       adminTestModeActive ||
-      playerProgression.level < MODE_UNLOCKS.ranked.level ||
-      gems < MODE_UNLOCKS.ranked.gems
+      !rankedAvailable
     )
-      return;
+      return false;
     setRankedUnlockBusy(true);
     try {
       const { data, error } = await supabase.rpc("unlock_ranked_1v1");
-      if (userIdRef.current !== owner) return;
+      if (userIdRef.current !== owner) return false;
       if (error) {
         setVersusResult(error.message);
-        return;
+        return false;
       }
       applyProgressionPayload(data, owner);
-      const balance = Number(data?.total_gems);
-      if (Number.isFinite(balance)) {
-        gemsRef.current = balance;
-        setGems(balance);
-      }
-      setVersusResult("RANKED UNLOCKED · ELO ENABLED");
+      return true;
     } catch {
       if (userIdRef.current === owner)
         setVersusResult(
           "Could not confirm the unlock. Refresh your account before trying again.",
         );
+      return false;
     } finally {
       setRankedUnlockBusy(false);
     }
@@ -8043,27 +8059,24 @@ function SkywayGame() {
       return;
     }
     const effectiveVersusMode = versusMode;
-    if (effectiveVersusMode === "casual" && !playerProgression.casual_unlocked && playerProgression.level < MODE_UNLOCKS.casual.level) {
-      setVersusResult("REACH LEVEL 5 TO PLAY CASUAL 1V1 · NO GEMS REQUIRED");
+    if (!socialAvailable) {
+      setVersusResult("1V1 UNLOCKS AT 1H 30M OF PLAYTIME");
       return;
     }
-    if (
-      effectiveVersusMode === "ranked" &&
-      !playerProgression.ranked_unlocked
-    ) {
-      setVersusResult("RANKED REQUIRES LEVEL 35 AND A ONE-TIME 235-GEM UNLOCK");
+    if (effectiveVersusMode === "ranked" && !rankedAvailable) {
+      setVersusResult("RANKED UNLOCKS AT 3H OF PLAYTIME");
       return;
     }
-    if (
-      (["rng","hardcore_duel","quicksand","mundane"].includes(effectiveVersusMode)) &&
-      ((!playerProgression.rotating_unlocked && playerProgression.level < MODE_UNLOCKS.rotating.level) || effectiveVersusMode !== rotatingMode)
-    ) {
-      setVersusResult("REACH LEVEL 15 AND CHOOSE TODAY’S ACTIVE MODE");
+    if (["rng", "hardcore_duel", "quicksand", "mundane"].includes(effectiveVersusMode) &&
+        (!advancedAvailable || effectiveVersusMode !== rotatingMode)) {
+      setVersusResult("PLAY 6H AND CHOOSE TODAY’S ACTIVE MODE");
       return;
     }
-    if(effectiveVersusMode==="unlimited"&&!playerProgression.unlimited_unlocked){setVersusResult("COMPLETE THE UNLIMITED REQUIREMENTS FIRST");return;}
-    if (versusSearchingRef.current || versusLeaving || versusMatchRef.current)
+    if (effectiveVersusMode === "unlimited" && (!advancedAvailable || !playerProgression.unlimited_unlocked)) {
+      setVersusResult("COMPLETE THE UNLIMITED REQUIREMENTS FIRST");
       return;
+    }
+    if (versusSearchingRef.current || versusLeaving || versusMatchRef.current || rankedUnlockBusy) return;
     versusReconnectIntentRef.current += 1;
     versusReconnectPendingRef.current = false;
     invalidateVersusSearch();
@@ -8071,6 +8084,15 @@ function SkywayGame() {
     if (!preserveResult) setVersusResult("");
     setVersusPhase("searching");
     versusSearchingRef.current = true;
+    if (effectiveVersusMode === "ranked" && !playerProgression.ranked_unlocked) {
+      const enrolled = await unlockRanked();
+      if (searchToken !== versusSearchTokenRef.current) return;
+      if (!enrolled) {
+        invalidateVersusSearch();
+        setVersusPhase("idle");
+        return;
+      }
+    }
     const poll = async () => {
       const { data, error } = await supabase.rpc("join_1v1_queue", {
         p_mode: effectiveVersusMode,
@@ -8220,6 +8242,10 @@ function SkywayGame() {
     if (left) setVersusResult("MATCHMAKING CANCELLED");
   };
   const switchMainView = async (nextView: MainView) => {
+    if (!guest && (
+      ((nextView === "versus" || nextView === "quests") && !socialAvailable) ||
+      ((nextView === "photon" || nextView === "modes") && !advancedAvailable)
+    )) return;
     if (nextView === mainView && !versusLeaving) return;
     setPauseMenuOpen(false);
     setCharacterSelectionEndsAt(null);
@@ -8811,7 +8837,7 @@ function SkywayGame() {
         last.current = now;
         const r = Math.random(),
           danger = Math.min(0.82, 0.59 + wave * 0.025),
-          baseGemChance = mode === "hardcore" ? 0.1 : 0.06,
+          baseGemChance = mode === "normal" ? 0.06 : 0.1,
           characterGemMultiplier =
             (hasCharacterAbility("misc_broker") ? 1.25 : 1) *
             (hasCharacterAbility("misc_prospector") ? 1.6 : 1),
@@ -12725,6 +12751,7 @@ function SkywayGame() {
       (item) =>
         item.extractable !== false &&
         directUnlockCost(item.rarity, item.item_type) !== null &&
+        (item.item_type !== "character" || canBrowseCharacter(item.item_key)) &&
         !ownedItems.some(
           (ownedItem) =>
             ownedItem.item_key === item.item_key &&
@@ -12859,6 +12886,10 @@ function SkywayGame() {
       setInventoryStatus(
         "Hardcore always uses Ace. Switch to Normal to equip another character.",
       );
+      return;
+    }
+    if (!canBrowseCharacter(characterKey)) {
+      setInventoryStatus("The full character roster unlocks at 6h of playtime.");
       return;
     }
     const owned = isCharacterOwned(unlocks, characterKey);
@@ -13081,6 +13112,7 @@ function SkywayGame() {
       (item) =>
         item.extractable !== false &&
         directUnlockCost(item.rarity, item.item_type) !== null &&
+        (item.item_type !== "character" || canBrowseCharacter(item.item_key)) &&
         !unlocks.some(
           (ownedItem) =>
             ownedItem.item_key === item.item_key &&
@@ -13119,7 +13151,7 @@ function SkywayGame() {
           : "Changes the arena environment. Its listed cosmetic bonus applies while equipped."
     : "";
   const focusedCharacter = CLASS_CHARACTERS[inventoryCharacter.classKey].find(
-    (character) => character.key === inventoryCharacter.characterKey,
+    (character) => character.key === inventoryCharacter.characterKey && canBrowseCharacter(character.key),
   );
   const focusedCharacterOwned = Boolean(
     focusedCharacter && isCharacterOwned(unlocks, focusedCharacter.key),
@@ -14175,7 +14207,7 @@ function SkywayGame() {
             />
           </div>
         )}
-        <section className="mode-actions" aria-label="Game modes">
+        <section className={`mode-actions${!guest && !socialAvailable ? " endless-only" : ""}`} aria-label="Game modes">
           <button
             id="mode-endless-button"
             className={`mode-endless${mainView === "endless" ? " active" : ""}`}
@@ -14203,7 +14235,7 @@ function SkywayGame() {
               </small>
             </span>
           </button>
-          <button
+          {(guest || socialAvailable) && <button
             id="mode-versus-button"
             className={`mode-versus${mainView === "versus" ? " active" : ""}`}
             aria-pressed={mainView === "versus"}
@@ -14216,8 +14248,8 @@ function SkywayGame() {
               <b>1V1</b>
               <small>REALTIME · OUTLAST A RIVAL</small>
             </span>
-          </button>
-          <button
+          </button>}
+          {(guest || advancedAvailable) && <button
             className={`mode-photon${mainView === "photon" ? " active" : ""}`}
             aria-pressed={mainView === "photon"}
             disabled={versusLeaving}
@@ -14228,8 +14260,8 @@ function SkywayGame() {
               <b>PHOTON FURY</b>
               <small>LASERDROME · REFLECT & SURVIVE</small>
             </span>
-          </button>
-          <button
+          </button>}
+          {(guest || advancedAvailable) && <button
             className={mainView === "modes" ? "active" : ""}
             aria-pressed={mainView === "modes"}
             disabled={versusLeaving}
@@ -14238,11 +14270,18 @@ function SkywayGame() {
             <span>⚄</span>
             <span>
               <b>GAME MODES</b>
-              <small>LEVEL 15 · DAILY ROTATION</small>
+              <small>DAILY ROTATION</small>
             </span>
-          </button>
-          <button className={mainView === "quests" ? "active" : ""} aria-pressed={mainView === "quests"} disabled={versusLeaving || guest} onClick={()=>void switchMainView("quests")}><span>✓</span><span><b>QUESTS</b><small>CHARACTER MASTERY & TRIALS</small></span></button>
+          </button>}
+          {socialAvailable && <button className={mainView === "quests" ? "active" : ""} aria-pressed={mainView === "quests"} disabled={versusLeaving} onClick={()=>void switchMainView("quests")}><span>✓</span><span><b>QUESTS</b><small>CHARACTER MASTERY & TRIALS</small></span></button>}
         </section>
+        {showPlayerLevel && !advancedAvailable && (
+          <p className="playtime-unlock-status">
+            {playtimeLabel(gameplaySeconds)} played · {gameplaySeconds < PLAYTIME.social
+              ? "1v1 and Quests at 1h 30m"
+              : gameplaySeconds < PLAYTIME.ranked ? "Ranked at 3h" : "Photon Fury, Game Modes and the full roster at 6h"}
+          </p>
+        )}
         {mainView === "endless" && (
           <nav className="game-actions" aria-label="Player menus">
             <button
@@ -14336,13 +14375,14 @@ function SkywayGame() {
             )}
           </nav>
         )}
-        {activeTrial ? <MasteryTrialGame character={activeTrial} replay={masteries.trialReplay} onEvent={recordMastery} onFinish={masteries.finish} serverFailed={masteries.trialFailed} onExit={()=>void endMasterySession().then(ok=>{if(ok){setActiveTrial(null);setMainView("quests");}})} /> : mainView === "quests" ? <QuestHub state={masteries.account} owned={ownedCharacterKeys} photons={masteries.photons} busy={masteries.busy||running||isVersusRun||!!activeTrial} syncStatus={masteries.syncStatus} error={masteries.error} onPurchase={key=>void masteries.purchase(key)} onTrial={key=>setTrialRequest(key)} onToggle={(key,on)=>void masteries.toggle(key,"mastery",on)} onRetry={()=>void masteries.flush()}/> : mainView === "photon" ? (
+        {activeTrial ? <MasteryTrialGame character={activeTrial} replay={masteries.trialReplay} onEvent={recordMastery} onFinish={masteries.finish} serverFailed={masteries.trialFailed} onExit={()=>void endMasterySession().then(ok=>{if(ok){setActiveTrial(null);setMainView("quests");}})} /> : mainView === "quests" ? <QuestHub state={masteries.account} owned={ownedCharacterKeys} busy={masteries.busy||running||isVersusRun||!!activeTrial} syncStatus={masteries.syncStatus} error={masteries.error} onPurchase={key=>void masteries.purchase(key)} onTrial={key=>setTrialRequest(key)} onToggle={(key,on)=>void masteries.toggle(key,"mastery",on)} onRetry={()=>void masteries.flush()}/> : mainView === "photon" ? (
           <PhotonFury
             stardust={stardust}
             key={userIdRef.current ?? "guest"}
             userId={guest ? null : userIdRef.current}
             level={playerProgression.level}
             gems={gems}
+            accessUnlocked={advancedAvailable}
             testMode={adminTestModeActive}
             soundtrack={soundtrack}
             onStardust={setStardust}
@@ -14390,6 +14430,7 @@ function SkywayGame() {
                 arenas={MAP_IDS.map((key) => ({ key, ...MAP_GUIDES[key] }))}
                 characters={CHARACTER_ROSTER.filter(
                   (c) =>
+                    canBrowseCharacter(c.key) &&
                     isCharacterOwned(unlocks, c.key) &&
                     isCharacterClassAllowed(
                       versusMap,
@@ -14426,18 +14467,15 @@ function SkywayGame() {
                 mode={versusMode}
                 activeMode={rotatingMode}
                 nextRotation={rotationAt}
-                level={playerProgression.level}
                 guest={guest}
-                rankedUnlocked={playerProgression.ranked_unlocked}
-                rankedPurchased={playerProgression.ranked_purchased}
-                casualUnlocked={playerProgression.casual_unlocked || playerProgression.level>=MODE_UNLOCKS.casual.level}
-                rotatingUnlocked={playerProgression.rotating_unlocked || playerProgression.level>=MODE_UNLOCKS.rotating.level}
-                unlimitedUnlocked={playerProgression.unlimited_unlocked}
+                rankedUnlocked={rankedAvailable}
+                casualUnlocked={socialAvailable}
+                rotatingUnlocked={advancedAvailable}
+                showUnlimited={advancedAvailable}
+                unlimitedUnlocked={advancedAvailable && playerProgression.unlimited_unlocked}
                 requirements={unlimitedRequirements(CHARACTER_ROSTER.map(c=>({...c,classKey:getCharacterClassKey(c.key)})),ownedCharacterKeys,playerProgression.level,playerProgression.ranked_unlocked,!!playerProgression.photon_unlocked)}
-                gems={gems}
-                busy={versusLeaving}
+                busy={versusLeaving || rankedUnlockBusy}
                 searching={versusPhase === "searching"}
-                unlocking={rankedUnlockBusy}
                 status={versusResult}
                 arenas={MAP_IDS.map((key) => ({ key, ...MAP_GUIDES[key] }))}
                 attacks={VERSUS_ATTACKS}
@@ -14451,7 +14489,6 @@ function SkywayGame() {
                 }}
                 onFind={() => void findVersusMatch()}
                 onCancel={() => void cancelVersus()}
-                onUnlock={() => void unlockRanked()}
                 onRefresh={() => void loadVersusLeaderboard()}
                 onUpdates={() => setUpdateLogOpen(true)}
               />
@@ -16430,6 +16467,13 @@ function SkywayGame() {
                               rules apply
                             </small>
                           </button>
+                          {!guest && <button
+                            className={mode === "hard" ? "selected" : ""}
+                            onClick={() => setEndlessMode("hard")}
+                          >
+                            <b>HARD</b>
+                            <small>3 glass hearts · no healing · 1.5× score</small>
+                          </button>}
                           <button
                             className={mode === "hardcore" ? "selected" : ""}
                             onClick={() => setEndlessMode("hardcore")}
@@ -17441,7 +17485,7 @@ function SkywayGame() {
                         </p>
                         <div className="inventory-roster">
                           {(["common","uncommon","rare","epic","legendary","mythic"] as const).map(rarity=><section className="inventory-rarity-group" key={rarity} aria-label={`${rarity} characters`}><h5>{rarity.toUpperCase()}</h5><div className="inventory-rarity-row">
-                          {roster.filter(character=>character.rarity===rarity).map((character) => {
+                          {roster.filter(character=>character.rarity===rarity && canBrowseCharacter(character.key)).map((character) => {
                             const owned = isCharacterOwned(
                               unlocks,
                               character.key,
@@ -18007,7 +18051,7 @@ function SkywayGame() {
           </div>
         )}
         {trialRequest&&<MasteryTrialDisclaimer character={trialRequest} replay={masteries.account.quests[trialRequest]?.mastered===true} busy={trialBusy} onCancel={()=>{trialStartIntentRef.current++;setTrialRequest(null);}} onAccept={()=>void(async()=>{
-          if(trialBusy||!userIdRef.current)return;
+          if(trialBusy||!socialAvailable||!userIdRef.current)return;
           if(running||isVersusRun||activeTrial){setInventoryStatus("Finish or leave your current run before starting a mastery trial.");return;}
           setTrialBusy(true);
           const uid=userIdRef.current,key=trialRequest,generation=authSessionGenerationRef.current,intent=++trialStartIntentRef.current;

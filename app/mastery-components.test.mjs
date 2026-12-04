@@ -77,7 +77,7 @@ test('trial overlay shows objective progress rather than an unlabeled timer',()=
  assert.match(render(MasteryTrialOverlay,{state:{...state,key:'tank_guard'}}),/Hit every blue obstacle/);
 });
 test('Unlimited progress is in the main duel tab and vanishes only when it is unlocked',()=>{
- const props={special:false,mode:'unlimited',activeMode:'mundane',nextRotation:0,level:0,guest:false,rankedUnlocked:false,rankedPurchased:false,gems:0,busy:false,searching:false,unlocking:false,status:'',arenas:[],attacks:[],leaders:[],leadersError:'',leadersLoading:false,onMode:noop,onFind:noop,onCancel:noop,onUnlock:noop,onRefresh:noop,onUpdates:noop,requirements:[{key:'lower',label:'Own all 80',progress:'25/80',complete:false}]};
+ const props={special:false,mode:'unlimited',activeMode:'mundane',nextRotation:0,level:0,guest:false,rankedUnlocked:false,rankedPurchased:false,gems:0,busy:false,searching:false,unlocking:false,status:'',arenas:[],attacks:[],leaders:[],leadersError:'',leadersLoading:false,onMode:noop,onFind:noop,onCancel:noop,onUnlock:noop,onRefresh:noop,onUpdates:noop,showUnlimited:true,requirements:[{key:'lower',label:'Own all 80',progress:'25/80',complete:false}]};
  const locked=render(DuelHub,props);assert.match(locked,/25\/80/);assert.match(locked,/UNLIMITED 1V1/);assert.doesNotMatch(locked,/RANKED LEADERBOARD/);
  const open=render(DuelHub,{...props,unlimitedUnlocked:true});assert.doesNotMatch(open,/25\/80/);
 });

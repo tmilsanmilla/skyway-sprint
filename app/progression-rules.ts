@@ -6,7 +6,9 @@ export const MODE_UNLOCKS = {
   ranked: { level: 35, gems: 235 },
   unlimited: { level: 45, gems: 0 },
 } as const;
-export type EndlessMode = "normal" | "hardcore";
+export type EndlessMode = "normal" | "hard" | "hardcore";
+export const HARD_STARTING_HEARTS = 3;
+export const HARD_SCORE_MULTIPLIER = 1.5;
 export const HARDCORE_SCORE_MULTIPLIER = 2;
 
 /** Five broad visual steps; exact XP is shown separately in the progress label. */

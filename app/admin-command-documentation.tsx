@@ -3,6 +3,8 @@ import { useState } from "react";
 import "./admin-command-documentation.css";
 
 export const ADMIN_COMMAND_DOCUMENTATION = [
+  ["/give character: all [username]", "Grant the full active Endless roster to one player. Playtime still controls when they can use it."],
+  ["/give cosmetic: all [username]", "Grant all active runner, obstacle, and environment cosmetics. Use skin, obstacle, or environment to grant just that category."],
   ["/grant character [name] [username]", "Unlock an exact character. Included starters cannot be changed."],
   ["/revoke character [name] [username]", "Revoke that character without deleting the account or its progress."],
   ["/grant cosmetic [name] [username]", "Unlock an exact catalog cosmetic."],

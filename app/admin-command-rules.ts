@@ -11,7 +11,7 @@ export const PROTECTED_PHOTON_CHARACTERS = new Set([
 ]);
 export const ADMIN_SKIN_TIERS = ["simplistic", "intermediate", "intermediate_2", "pro", "pro_2", "ascendant", "ascendant_2", "divine", "divine_2", "immortal", "immortal_2"] as const;
 export type AdminCommand = {
-  action: "grant" | "revoke" | "set" | "check" | "ban" | "unban" | "rpta" | "rptb" | "rptc" | "photon_grant" | "photon_revoke" | "appeal_accept_all" | "appeal_reject_all" | "appeal_count" | "ranked_owned" | "ranked_elo" | "ranked_games" | "mastery_reset";
+  action: "give_all" | "grant" | "revoke" | "set" | "check" | "ban" | "unban" | "rpta" | "rptb" | "rptc" | "photon_grant" | "photon_revoke" | "appeal_accept_all" | "appeal_reject_all" | "appeal_count" | "ranked_owned" | "ranked_elo" | "ranked_games" | "mastery_reset";
   targetText?: string;
   itemKind?: string;
   itemName?: string;
@@ -24,7 +24,7 @@ export type AdminCommand = {
 };
 
 export const BASE_ADMIN_COMMANDS = [
-  "/grant cosmetic [", "/grant character [", "/grant mastery [", "/revoke cosmetic [", "/revoke character [", "/revoke mastery [",
+  "/give character: all ", "/give cosmetic: all ", "/grant cosmetic [", "/grant character [", "/grant mastery [", "/revoke cosmetic [", "/revoke character [", "/revoke mastery [",
   "/set gems 100", "/set photons 100", "/set stardust 100", "/set high score 25000",
   "/check gems", "/check photons", "/check stardust", "/rpta", "/rptb", "/rptc",
   "/upfch", "/lpfch", "/upfski", "/lpfski", "/upfth", "/lpfth", "/ban username/email 1440", "/unban username/email",
@@ -59,6 +59,20 @@ export function parseAdminCommand(raw: string, hasSelectedPlayer = false): Admin
   if (/^\/bann\b/i.test(command)) throw new Error("Use /ban username/email minutes. Use 0 minutes for a permanent ban.");
   if (/^\/(?:set|check|grant|revoke)\b.*\b(?:coins?|obstacle[_ ]*points?|versus[_ ]*points?|melons?)\b/i.test(command))
     throw new Error("Coin balances are gameplay-only and cannot be changed by admin commands.");
+  const give = command.match(/^\/give\s+([a-z-]+)\s*:\s*all(?:\s+(.+))?$/i);
+  if (give) {
+    const aliases = {
+      character: "character", characters: "character", chracter: "character",
+      cosmetic: "cosmetic", cosmetics: "cosmetic", skin: "player", skins: "player",
+      player: "player", obstacle: "obstacle", obstacles: "obstacle",
+      environment: "environment", environments: "environment", class: "class", classes: "class",
+    } as const;
+    const kind = give[1].toLowerCase();
+    if (!Object.hasOwn(aliases, kind)) throw new Error("Choose character, cosmetic, skin, obstacle, environment, or class.");
+    const targetText = target(give[2]);
+    if (!targetText && !hasSelectedPlayer) throw new Error("Enter the exact player after all, or select a player first.");
+    return { action: "give_all", itemKind: aliases[kind as keyof typeof aliases], targetText };
+  }
   const global = command.match(/^\/(rejapp|accapp|numapp)$/i);
   if (global) return { action: ({ rejapp: "appeal_reject_all", accapp: "appeal_accept_all", numapp: "appeal_count" } as const)[global[1].toLowerCase() as "rejapp" | "accapp" | "numapp"] };
   const ranked = command.match(/^\/(ownsr|elo|numrg)(?:\s+(.+))?$/i);

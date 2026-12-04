@@ -25,11 +25,13 @@ test('actual LevelProgress shows95/800 accessible XP, sanitizes invalid input an
  assert.match(html,/95 \/ 800 XP/);assert.match(html,/aria-valuenow="95"/);assert.match(html,/aria-valuemax="800"/);assert.match(html,/width:11.875%/);
  const invalid=render(LevelProgress,{level:0,xp:NaN,required:0});assert.doesNotMatch(invalid,/NaN|Infinity/);assert.match(invalid,/0 \/ 1 XP/);
 });
-test('actual Casual hub requires level5 free while already-purchased Ranked remains playable',()=>{
- const props={special:false,mode:'casual',activeMode:'rng',nextRotation:0,level:4,guest:false,rankedUnlocked:false,rankedPurchased:false,gems:0,busy:false,searching:false,unlocking:false,status:'',arenas:[],attacks:[],leaders:[],leadersError:'',leadersLoading:false,onMode:noop,onFind:noop,onCancel:noop,onUnlock:noop,onRefresh:noop,onUpdates:noop};
- const locked=render(DuelHub,props);assert.match(locked,/LEVEL 5 · NO GEM COST/);assert.match(locked,/class="versus-primary" disabled=""/);
- const open=render(DuelHub,{...props,level:5});assert.doesNotMatch(open,/class="versus-primary" disabled/);
- const paid=render(DuelHub,{...props,mode:'ranked',level:0,rankedUnlocked:true,rankedPurchased:true});assert.doesNotMatch(paid,/class="versus-primary" disabled/);
+test('actual Casual and Ranked hub uses playtime access without level or Gem costs',()=>{
+ const props={special:false,mode:'casual',activeMode:'rng',nextRotation:0,guest:false,rankedUnlocked:false,casualUnlocked:false,rotatingUnlocked:false,showUnlimited:false,busy:false,searching:false,status:'',arenas:[],attacks:[],leaders:[],leadersError:'',leadersLoading:false,onMode:noop,onFind:noop,onCancel:noop,onRefresh:noop,onUpdates:noop};
+ const locked=render(DuelHub,props);assert.match(locked,/1h 30m of gameplay/);assert.match(locked,/class="versus-primary" disabled=""/);
+ const open=render(DuelHub,{...props,casualUnlocked:true});assert.doesNotMatch(open,/class="versus-primary" disabled/);
+ assert.match(open,/disabled="" aria-pressed="false"><b>RANKED 1V1/);
+ assert.doesNotMatch(open,/235 GEMS|UNLIMITED 1V1/);
+ const ranked=render(DuelHub,{...props,mode:'ranked',casualUnlocked:true,rankedUnlocked:true});assert.doesNotMatch(ranked,/class="versus-primary" disabled/);
 });
 test('actual extraction quantity controls cap at99 and show new category odds',()=>{
  const html=render(ExtractionBoxCards,{level:40,gems:100000,busy:false,quantities:{normal:100,rare:100,legendary:100},extracting:null,setQuantities:noop,onOpen:noop});

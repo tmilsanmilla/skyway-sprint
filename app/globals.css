@@ -14492,3 +14492,12 @@ footer p small {
 .pixel-link-note small { font-size:11px;letter-spacing:.07em; }
 .pixel-link-confirmed { font-size:13px;color:#111; }
 @media(max-width:600px) { .account-avatar-control { top:8px;right:10px; } .game-shell { padding-top:62px; } }
+
+.mode-actions.endless-only {
+  grid-template-columns: minmax(180px, 230px);
+}
+.playtime-unlock-status {
+  margin: 0;
+  text-align: center;
+  font-weight: 700;
+}

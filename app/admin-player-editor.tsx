@@ -829,7 +829,13 @@ export function AdminPlayerEditor({
           throw new Error("Starter characters cannot be granted or revoked.");
       }
       const commandResult =
-        isOverhaulAdminCommand(parsed)
+        parsed.action === "give_all"
+          ? await supabase.rpc("admin_give_catalog_v1", {
+              p_target_user_id: target.user_id,
+              p_item_kind: parsed.itemKind,
+              p_command_text: command,
+            })
+          : isOverhaulAdminCommand(parsed)
           ? await supabase.rpc("admin_player_command_v24", {
               p_action: parsed.action,
               p_target_user_id: target.user_id,
@@ -878,6 +884,7 @@ export function AdminPlayerEditor({
         ok?: boolean;
         error?: string;
         revoked_count?: number;
+        changed_count?: number;
         value?: number | string | null;
         noop?: boolean;
         message?: string;
@@ -888,6 +895,8 @@ export function AdminPlayerEditor({
           ? `${parsed.action === "ranked_owned" ? "OWNS RANKED" : parsed.action === "ranked_games" ? "RANKED GAMES" : "ELO"}: ${result.value === null ? "NULL" : result.value ?? 0} · ${target.username || target.email}`
           : parsed.action === "check"
           ? `${parsed.statKey?.toUpperCase()}: ${result.value === null ? "NULL (Photon Fury is locked)" : result.value ?? 0} · ${target.username || target.email}`
+          : parsed.action === "give_all" && !result.noop
+            ? `Granted ${result.changed_count ?? 0} items to ${target.username || target.email}.`
           : result.noop
             ? result.message || "No changes were needed."
           : parsed.action === "unban"

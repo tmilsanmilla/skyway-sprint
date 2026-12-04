@@ -393,3 +393,22 @@ rolls back. `scripts/test-masteries-sql.mjs` and its `--gem-streak --actions`
 variant test quests/trials and the guarded action RPCs. These local test scripts
 never connect to Neon, use real account rows, send mail or commit fixtures.
 Their fixture SQL is explicitly LOCAL-ONLY and must not be run in production.
+
+## Account playtime unlocks and bulk inventory grants
+
+Apply `account-playtime.sql` and `account-bulk-give.sql` with the matching
+client release. The playtime migration checks the existing function anchors
+and rolls back on unexpected source. It preserves previously awarded items,
+balances, rankings, and mastery progress.
+
+Account milestones use saved active seconds from completed Endless receipts
+and finished 1v1 activity. The thresholds are 5,400 seconds for 1v1 and Quests,
+10,800 seconds for Ranked, and 21,600 seconds for Photon Fury, the daily Game
+Modes, and the full character catalog. Quest activation and entry into Ranked
+and Photon Fury do not spend currency. Unlimited keeps its collection
+requirements. The new Hard difficulty uses the existing solo receipt path.
+
+`/give character: all [username]` and `/give cosmetic: all [username]`
+grant active Endless items to one exact account. The existing account
+admission and main-admin checks run before the transaction writes the grants
+and audit record. Repeating a command adds no duplicate inventory.

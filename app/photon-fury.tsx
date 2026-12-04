@@ -48,6 +48,7 @@ type Props = {
   userId: string | null;
   level: number;
   gems: number;
+  accessUnlocked: boolean;
   stardust: number;
   testMode: boolean;
   soundtrack: Soundtrack;
@@ -65,6 +66,7 @@ export function PhotonFury({
   userId,
   level,
   gems,
+  accessUnlocked,
   stardust,
   testMode,
   soundtrack,
@@ -424,16 +426,15 @@ export function PhotonFury({
     void audioEngine.start(soundtrack);
   };
   const unlock = async () => {
-    if (busy || !userId || level < PHOTON_RULES.unlockLevel || gems < PHOTON_RULES.price) return;
+    if (busy || !userId || !accessUnlocked) return;
     setBusy(true);
-    const { data, error } = await supabase.rpc("unlock_photon_fury");
+    const { error } = await supabase.rpc("unlock_photon_fury");
     if (!mounted.current) return;
     setBusy(false);
     if (error) setStatus(rpcError(error.message));
     else {
       setUnlocked(true);
       setOwned((keys) => getOwnedPhotonCharacters(true, keys));
-      onGems(Number(data?.total_gems) || 0);
       onUnlocked?.(userId);
       setStatus("PHOTON FURY UNLOCKED");
       const { data: profile } = await supabase.rpc("get_photon_fury_profile");
@@ -719,17 +720,17 @@ export function PhotonFury({
                   <p>
                     {!userId
                       ? "SIGN IN TO UNLOCK"
-                      : level < PHOTON_RULES.unlockLevel
-                        ? `UNLOCKS AT LEVEL ${PHOTON_RULES.unlockLevel} · YOUR LEVEL: ${level}`
-                        : `${PHOTON_RULES.price} GEMS TO UNLOCK`}
+                      : accessUnlocked
+                        ? "READY TO UNLOCK"
+                        : "UNLOCKS AFTER 6H OF GAMEPLAY"}
                   </p>
                   <button
                     disabled={
-                      loading || busy || !userId || level < PHOTON_RULES.unlockLevel || gems < PHOTON_RULES.price
+                      loading || busy || !userId || !accessUnlocked
                     }
                     onClick={() => void unlock()}
                   >
-                    UNLOCK · {PHOTON_RULES.price} GEMS
+                    UNLOCK PHOTON FURY
                   </button>
                 </>
               )}
