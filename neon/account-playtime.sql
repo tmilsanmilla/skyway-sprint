@@ -3,6 +3,21 @@
 begin;
 set local lock_timeout = '5s';
 
+-- Keep the original admission window for receipts already in progress.
+do $rollout$
+begin
+  if to_regprocedure('app_private.account_playtime_rollout_at()') is null then
+    execute format(
+      'create function app_private.account_playtime_rollout_at() returns timestamptz
+       language sql immutable set search_path = '''' as %L',
+      'select ' || quote_literal(clock_timestamp()::text) || '::timestamptz'
+    );
+  end if;
+end
+$rollout$;
+revoke all on function app_private.account_playtime_rollout_at() from public, anon, anonymous, authenticated;
+
+
 create or replace function app_private.account_playtime_seconds(p_user_id uuid)
 returns integer language sql stable security definer set search_path = '' as $$
   with credited as (
@@ -150,12 +165,12 @@ begin
       'Ranked requires 3h of gameplay and no score ban', 1),
     ('public.bind_six_class_run_v1(uuid,text,text)', 'p_mode not in(''normal'',''hardcore'')',
       'p_mode not in(''normal'',''hard'',''hardcore'')', 1),
-    ('public.bind_six_class_run_v1(uuid,text,text)', 'if p_mode=''hardcore''',
-      'if not app_private.account_character_available(u,p_character_key) then raise exception ''The full character roster unlocks at 6h'';end if; if p_mode=''hardcore''', 1),
+    ('public.bind_six_class_run_v1(uuid,text,text)', 'if s.run_mode is not null then',
+      'if r.started_at >= app_private.account_playtime_rollout_at() and not app_private.account_character_available(u,p_character_key) then raise exception ''The full character roster unlocks at 6h'';end if; if s.run_mode is not null then', 1),
     ('public.settle_solo_run_v1(uuid,jsonb)', 'mode not in(''normal'',''hardcore'')',
       'mode not in(''normal'',''hard'',''hardcore'')', 1),
     ('public.begin_mastery_session(uuid,text,text,text)', 'if not v_trial and not exists',
-      'if v_trial then perform app_private.require_account_playtime(u,5400); end if; if not v_trial and not exists', 1),
+      'if v_trial and not exists(select 1 from public.player_progression_runs where run_id=p_context_id and user_id=u and started_at<app_private.account_playtime_rollout_at()) then perform app_private.require_account_playtime(u,5400); end if; if not v_trial and not exists', 1),
     ('public.set_loadout(text,text)', 'if v_slot=''character'' then',
       'if v_slot=''character'' then if not app_private.account_character_available(v_uid,v_item) then raise exception ''The full character roster unlocks at 6h''; end if;', 1),
     ('public.choose_1v1_character(uuid,text)', 'select *into g from app_private.six_class_cartography',
