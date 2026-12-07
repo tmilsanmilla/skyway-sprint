@@ -6,6 +6,7 @@ export const MODE_UNLOCKS = {
   ranked: { level: 35, gems: 235 },
   unlimited: { level: 45, gems: 0 },
 } as const;
+// Persisted run IDs, in increasing difficulty: Normal, Hardcore, Impossible.
 export type EndlessMode = "normal" | "hard" | "hardcore";
 export const HARD_STARTING_HEARTS = 3;
 export const HARD_SCORE_MULTIPLIER = 1.5;

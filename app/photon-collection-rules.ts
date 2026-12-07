@@ -36,235 +36,186 @@ const SKIN_SIGNATURES: Record<PhotonCharacterKey, readonly [string, string, stri
   photon_oyster: ["Pearl Shell", "Iridescent Reef", "Galactic Pearl", "#f5b7e3", "◉"],
   photon_spade: ["Carbon Suit", "Obsidian Dealer", "Astral Ace", "#c9a0ff", "♠"],
 };
-const LEGACY_PHOTON_SKINS = Object.entries(PHOTON_CHARACTERS).flatMap(
-  ([key, c]) =>
-    PHOTON_SKIN_TIERS.filter(tier=>tier!=="simplistic").map((tier) => ({
-      key: `${key}_${tier}`,
-      character: key as PhotonCharacterKey,
-      tier,
-      name: tier === "ascendant" ? `${c.name} Starforged` : tier === "immortal" ? `${c.name} Eternity` : SKIN_SIGNATURES[key as PhotonCharacterKey][tier === "intermediate" ? 0 : tier === "pro" ? 1 : 2],
-      color: SKIN_SIGNATURES[key as PhotonCharacterKey][3],
-      emblem: SKIN_SIGNATURES[key as PhotonCharacterKey][4],
-      description:
-        tier === "intermediate"
-          ? `${c.name}'s ion-plated suit and signature crest. Cosmetic only.`
-          : tier === "pro"
-            ? `${c.name}'s holographic armor, illuminated circuitry and orbiting emitter. Cosmetic only.`
-            : tier === "ascendant"
-              ? `${c.name}'s starforged suit channels bright comet trails through radiant crystal pauldrons and a floating constellation crest. Cosmetic only.`
-              : tier === "immortal"
-                ? `${c.name}'s eternal regalia surrounds an eclipse-dark core with a luminous halo, sweeping aurora ribbons and an orbit of tiny stars. Cosmetic only.`
-                : `${c.name}'s prismatic astral armor, luminous crown and starfield trail. Cosmetic only.`,
-    })),
-);
-export interface PhotonSkin { key:string;character:PhotonCharacterKey;tier:PhotonSkinTier;name:string;color:string;emblem:string;description:string;variant?:number; }
-const SECOND_SKIN_STORIES: Record<PhotonCharacterKey,readonly[string,string,string]> = {
- photon_magician:["Backstage", "A street illusionist who learned to split light in the abandoned theaters of Laserdrome", "segmented violet coat, diamond cuffs and twin orbiting cards"],
- photon_tick:["Pendulum", "A clockkeeper guarding the last mechanical observatory between the stars", "brass pendulum, luminous dial and a ring of numbered sparks"],
- photon_trumpet:["Procession", "The lone herald of a fleet that returned from the far side of the sun", "flared shoulder bells, gold braiding and a fanfare crest"],
- photon_saxophone:["Afterhours", "A wandering soloist whose midnight broadcasts guide ships through the dark", "copper lapels, a moonlit scarf and drifting musical notes"],
- photon_wizard:["Wayfinder", "A scholar who charted stable passages through the shifting nebulae", "split rune mantle, glass compass and an angular portal crown"],
- photon_nuclear:["Containment", "An engineer who keeps a miniature star alive inside a portable containment rig", "layered reactor shielding, chartreuse vents and isotope rings"],
- photon_burner:["Cinderwake", "A courier who carries the first flame from a world remade by its own sunrise", "charred armor edges, ember ribbons and a rising flame plume"],
- photon_bull:["Ironbound", "A guardian raised in the zero-gravity foundries of the outer moons", "swept bronze horns, plated shoulders and a comet-shaped buckle"],
- photon_bluff:["Refraction", "A decoy specialist who escaped a mirrored city by inventing a second shadow", "split teal visor, checker panels and offset hologram fins"],
- photon_magnet:["Northstar", "A navigator following the magnetic memory left inside a shattered planet", "asymmetric pole gauntlets, rose field lines and a floating compass"],
- photon_bear:["Winterwatch", "A sentinel who watches over the hibernation gardens on an icebound station", "ivory shoulder fur, aurora claws and a triangular lantern"],
- photon_wrench:["Blueprint", "A mechanic rebuilding a lost spaceport from the diagrams sewn into a work coat", "layered tool belt, cyan schematics and a rotating gear crest"],
- photon_bell:["Eveningstar", "A keeper whose chimes mark safe passages across the station's silent rings", "silver bell collar, crescent epaulets and a luminous sound halo"],
- photon_static:["Stormglass", "A collector who traps harmless lightning inside polished glass armor", "forked antennae, pale electric panels and branching spark trails"],
- photon_oyster:["Moonreef", "A diver who found a living pearl reef beneath an artificial lunar ocean", "layered shell plates, opal ribbons and a small orbiting pearl"],
- photon_spade:["Nightdeal", "A cardrunner carrying the final hand from a tournament held beyond the event horizon", "split obsidian tails, lilac suit marks and a fan of crystal cards"],
+type NewLook = readonly [name: string, color: string];
+type SkinSet = readonly [string, string, NewLook, NewLook, NewLook, NewLook, NewLook, NewLook];
+
+// The first two entries name the preserved ascendant and immortal looks.
+// The following six keep their existing inventory keys with new artwork.
+const SKIN_SETS: Record<PhotonCharacterKey, SkinSet> = {
+  photon_magician: ["Curtain Call", "Endless Encore",
+    ["Silk Lapel", "#795bc4"], ["Velvet Deck", "#bd184c"], ["Spotlight Trick", "#ffe17d"],
+    ["Silver Sleight", "#c2def9"], ["Opera Glass", "#f779d7"], ["Vanishing Act", "#6948aa"]],
+  photon_tick: ["Sidereal Dial", "Beyond Midnight",
+    ["Second Hand", "#bec6cd"], ["Rose Quartz", "#d58489"], ["Escapement", "#ad7d38"],
+    ["Blue Pendulum", "#287caa"], ["Sundial", "#fbdf86"], ["Time Fracture", "#43ecd2"]],
+  photon_trumpet: ["Parade Marshal", "Last Reveille",
+    ["Practice Mute", "#d49942"], ["Brass Section", "#bd810d"], ["Procession", "#c24c3b"],
+    ["Silver Valves", "#d2e5ed"], ["High Note", "#ffe783"], ["New Dawn", "#ff78a6"]],
+  photon_saxophone: ["Blue Room", "Infinite Coda",
+    ["Reed Case", "#8a583a"], ["Brushed Copper", "#cd7245"], ["Afterhours", "#3e76bb"],
+    ["Violet Chord", "#b773e9"], ["Gold Standard", "#e9ce83"], ["Moonlit Jam", "#70d2ca"]],
+  photon_wizard: ["Moon Glyph", "Astral Passage",
+    ["First Light", "#94a5ee"], ["Wayfinder", "#58c6af"], ["Starglass", "#77aae9"],
+    ["Hex Window", "#ed8caf"], ["Ivory Sigil", "#faf1de"], ["Open Portal", "#b486f3"]],
+  photon_nuclear: ["Critical Mass", "Heat Death",
+    ["Coveralls", "#97aa66"], ["Containment", "#f2cd3d"], ["Control Rod", "#e07543"],
+    ["Blue Core", "#6fe9f6"], ["Lead Shield", "#bdb2ea"], ["Cherenkov", "#4d89ff"]],
+  photon_burner: ["Sunflare", "Forever Flame",
+    ["Kiln Ash", "#a37362"], ["Banked Flame", "#ef7539"], ["Cinderwake", "#fdac5b"],
+    ["Lava Plate", "#f2515c"], ["White Heat", "#fff0a8"], ["Blue Combustion", "#72d9ff"]],
+  photon_bull: ["Brass Stampede", "Unbroken Charge",
+    ["Rawhide", "#a76b46"], ["Ironbound", "#adb5be"], ["Red Arena", "#d75956"],
+    ["Bronze Crest", "#da963f"], ["White Horns", "#eed7a5"], ["Comet Charge", "#e092fa"]],
+  photon_bluff: ["Smokescreen", "Infinite Double",
+    ["Masked Linen", "#717e8d"], ["False Edge", "#5bb3c4"], ["Refraction", "#8f81ed"],
+    ["Split Screen", "#f181a0"], ["Ghost Plate", "#d6ede0"], ["Double Take", "#39e6d9"]],
+  photon_magnet: ["Northern Flux", "Event Horizon",
+    ["Iron Filings", "#ae99a1"], ["Northstar", "#d7759e"], ["Compass Rose", "#63b9d3"],
+    ["Split Pole", "#fc746e"], ["Field Lines", "#9af272"], ["Gravity Well", "#ab89ff"]],
+  photon_bear: ["Ice Lantern", "Northern Lights",
+    ["Snow Coat", "#d8d3c3"], ["Winterwatch", "#99c4e5"], ["Frost Claw", "#65e0f2"],
+    ["Copper Den", "#e1a273"], ["Ivory Peak", "#fff2bf"], ["Polar Night", "#a193f1"]],
+  photon_wrench: ["Machine Shop", "Perpetual Motion",
+    ["Workwear", "#6476a6"], ["Rivet Line", "#ffa85a"], ["Blueprint", "#5baeff"],
+    ["Socket Set", "#94ceb8"], ["Titanium", "#e4e4f4"], ["Foundry Core", "#e1826e"]],
+  photon_bell: ["Dawn Toll", "Unending Peal",
+    ["Braided Rope", "#9b846c"], ["Copper Carillon", "#d28750"], ["Eveningstar", "#a2b1fb"],
+    ["Overtone", "#f1badd"], ["Gilded Dome", "#ffdf78"], ["Crystal Sound", "#80e5e9"]],
+  photon_static: ["Lightning Cage", "Unbound Storm",
+    ["Rubber Coat", "#829aa0"], ["Charge Pack", "#f0d74d"], ["Stormglass", "#7ad9ff"],
+    ["Forked Flash", "#b38bfc"], ["Ball Lightning", "#adfc89"], ["Polar Strike", "#eef9ff"]],
+  photon_oyster: ["Tidal Palace", "Abyssal Pearl",
+    ["Sand Dollar", "#bb8e73"], ["Shallow Pool", "#62babb"], ["Moonreef", "#db98c8"],
+    ["Shell Mosaic", "#a3a7ef"], ["Opal Fan", "#c3f9d7"], ["Deep Glow", "#5278ef"]],
+  photon_spade: ["Table Stakes", "Last Hand",
+    ["Felt Jacket", "#658575"], ["Nightdeal", "#9d85bd"], ["Marked Cards", "#bd5a64"],
+    ["Black Velvet", "#8f9fd2"], ["House Lights", "#f8ce88"], ["Royal Flush", "#dc80f2"]],
 };
-const variants = ["intermediate","pro","ascendant","divine","immortal"] as const;
-export const PHOTON_SKINS: readonly PhotonSkin[] = Object.entries(PHOTON_CHARACTERS).flatMap(([raw,c])=>{
- const key=raw as PhotonCharacterKey,[title,story,look]=SECOND_SKIN_STORIES[key],signature=SKIN_SIGNATURES[key];
- const simple:PhotonSkin={key:`${key}_simplistic`,character:key,tier:"simplistic",name:`${c.name} First Light`,color:signature[3],emblem:signature[4],variant:0,description:`${story}. This early uniform uses a plain fitted suit, a small signature crest and ${look.split(",")[0]}. Its restrained details mark the start of ${c.name}'s journey. Cosmetic only.`};
- return [simple,...variants.flatMap((tier,index)=>[LEGACY_PHOTON_SKINS.find(s=>s.character===key&&s.tier===tier)!,{key:`${key}_${tier}_2`,character:key,tier,name:`${c.name} ${title} ${["Circuit","Vanguard","Constellation","Sanctum","Infinity"][index]}`,color:signature[3],emblem:signature[4],variant:2,description:`${story}. The ${tier} edition adds ${look}, ${["a stitched luminous border","articulated light plates","a constellation of crystal highlights","a radiant ceremonial crown","an eclipse core surrounded by star ribbons"][index]}. Each detail recalls a chapter of the same journey while keeping the character's familiar silhouette. Cosmetic only.`}])];
+
+export interface PhotonSkin {
+  key: string;
+  character: PhotonCharacterKey;
+  tier: PhotonSkinTier;
+  name: string;
+  color: string;
+  emblem: string;
+  description: string;
+  variant?: number;
+}
+
+const legacyTiers = PHOTON_SKIN_TIERS.slice(1);
+const finishDescriptions = {
+  simplistic: "Solid-color suit",
+  intermediate: "Split-color panels with a diagonal sash",
+  pro: "Segmented plates and a crossed chest pattern",
+  ascendant: "Faceted plating and a luminous shoulder mantle",
+  divine: "Polished enamel and a floating crest",
+  immortal: "Holographic panels and a sparkling orbit",
+};
+
+export const PHOTON_SKINS: readonly PhotonSkin[] = (
+  Object.keys(PHOTON_CHARACTERS) as PhotonCharacterKey[]
+).flatMap((character) => {
+  const [intermediate, pro, divine, color, emblem] = SKIN_SIGNATURES[character];
+  const [ascendant, immortal, ...newLooks] = SKIN_SETS[character];
+  const legacyNames = { intermediate, pro, ascendant, divine, immortal };
+  const legacy = legacyTiers.map((tier) => ({
+    key: `${character}_${tier}`, character, tier,
+    name: legacyNames[tier as keyof typeof legacyNames], color, emblem,
+    description: `${finishDescriptions[tier]}. Cosmetic only.`,
+  }));
+  const remade = PHOTON_SKIN_TIERS.map((tier, index) => {
+    const [name, color] = newLooks[index];
+    return {
+      key: tier === "simplistic" ? `${character}_simplistic` : `${character}_${tier}_2`,
+      character, tier, name, color, emblem, variant: tier === "simplistic" ? 0 : 2,
+      description: `${finishDescriptions[tier]}. Cosmetic only.`,
+    };
+  });
+  return [remade[0], ...legacy.flatMap((look, index) => [look, remade[index + 1]])];
 });
-export const PHOTON_THEMES = [
-  {
-    key: "photon_theme_cobalt",
-    name: "Cobalt Circuit",
-    rarity: "common",
-    floor: "#091b31",
-    glow: "#41d9ff",
-    accent: "#18587a",
-  },
-  {
-    key: "photon_theme_hangar",
-    name: "Orbital Hangar",
-    rarity: "common",
-    floor: "#152027",
-    glow: "#94ffa2",
-    accent: "#405965",
-  },
-  {
-    key: "photon_theme_terminal",
-    name: "Neon Terminal",
-    rarity: "common",
-    floor: "#181025",
-    glow: "#fa8bff",
-    accent: "#544077",
-  },
-  {
-    key: "photon_theme_reactor",
-    name: "Reactor Core",
-    rarity: "uncommon",
-    floor: "#17270f",
-    glow: "#d0ff43",
-    accent: "#547a17",
-  },
-  {
-    key: "photon_theme_polar",
-    name: "Polar Array",
-    rarity: "uncommon",
-    floor: "#132532",
-    glow: "#e0faff",
-    accent: "#4588ad",
-  },
-  {
-    key: "photon_theme_sunset",
-    name: "Solar Dock",
-    rarity: "uncommon",
-    floor: "#32141c",
-    glow: "#ffa474",
-    accent: "#9f4159",
-  },
-  {
-    key: "photon_theme_abyss",
-    name: "Abyssal Relay",
-    rarity: "rare",
-    floor: "#050d25",
-    glow: "#686bff",
-    accent: "#373484",
-  },
-  {
-    key: "photon_theme_quartz",
-    name: "Quantum Quartz",
-    rarity: "rare",
-    floor: "#251334",
-    glow: "#e6b7ff",
-    accent: "#895bc2",
-  },
-  {
-    key: "photon_theme_mars",
-    name: "Martian Outpost",
-    rarity: "rare",
-    floor: "#301b16",
-    glow: "#ff7549",
-    accent: "#8d4634",
-  },
-  {
-    key: "photon_theme_storm",
-    name: "Tesla Storm",
-    rarity: "epic",
-    floor: "#111133",
-    glow: "#bde8ff",
-    accent: "#634de0",
-  },
-  {
-    key: "photon_theme_void",
-    name: "Void Cathedral",
-    rarity: "epic",
-    floor: "#160c23",
-    glow: "#f647e9",
-    accent: "#61235b",
-  },
-  {
-    key: "photon_theme_garden",
-    name: "Bio-Neon Garden",
-    rarity: "epic",
-    floor: "#06231e",
-    glow: "#47ffc8",
-    accent: "#178662",
-  },
-  {
-    key: "photon_theme_nova",
-    name: "Supernova Station",
-    rarity: "legendary",
-    floor: "#35100d",
-    glow: "#ffe35a",
-    accent: "#ec542a",
-  },
-  {
-    key: "photon_theme_chrono",
-    name: "Chronosphere",
-    rarity: "legendary",
-    floor: "#161e36",
-    glow: "#77ffef",
-    accent: "#896cff",
-  },
-  {
-    key: "photon_theme_prism",
-    name: "Prism Citadel",
-    rarity: "legendary",
-    floor: "#242037",
-    glow: "#fff4f9",
-    accent: "#ff71c9",
-  },
-  {
-    key: "photon_theme_singularity",
-    name: "Singularity",
-    rarity: "mythic",
-    floor: "#020207",
-    glow: "#e8d6ff",
-    accent: "#7140ce",
-  },
-  {
-    key: "photon_theme_celestial",
-    name: "Celestial Engine",
-    rarity: "mythic",
-    floor: "#101735",
-    glow: "#ffe6a0",
-    accent: "#5c92d9",
-  },
-  { key: "photon_theme_arcade", name: "Arcade Atrium", rarity: "common", floor: "#122420", glow: "#65f5bd", accent: "#40756b" },
-  { key: "photon_theme_tidal", name: "Tidal Generator", rarity: "uncommon", floor: "#081d35", glow: "#5ce2ff", accent: "#276c8a" },
-  { key: "photon_theme_blossom", name: "Ion Blossom", rarity: "rare", floor: "#32102e", glow: "#ffb4e9", accent: "#9c477e" },
-  { key: "photon_theme_eclipse", name: "Eclipse Observatory", rarity: "epic", floor: "#100c22", glow: "#ffb24c", accent: "#684c9c" },
-  { key: "photon_theme_aurora", name: "Aurora Palace", rarity: "legendary", floor: "#07242d", glow: "#cdffd9", accent: "#9575ec" },
-  { key: "photon_theme_infinity", name: "Infinity Spire", rarity: "mythic", floor: "#090722", glow: "#f4dfff", accent: "#d96bff" },
-  { key: "photon_theme_elysium", name: "Elysium Gate", rarity: "mythic", floor: "#211d06", glow: "#fff7a2", accent: "#b6a9ef" },
-  {"key": "photon_theme_switchyard", "name": "Switchyard Nine", "rarity": "common", "floor": "#071a13", "glow": "#7dffb3", "accent": "#3d7b62"},
-  {"key": "photon_theme_harbor", "name": "Starlight Harbor", "rarity": "common", "floor": "#180c25", "glow": "#cb98ff", "accent": "#644383"},
-  {"key": "photon_theme_tram", "name": "Moon Tram Depot", "rarity": "common", "floor": "#12151d", "glow": "#b5e2e1", "accent": "#426b76"},
-  {"key": "photon_theme_market", "name": "Night Market", "rarity": "common", "floor": "#1d1021", "glow": "#ff9cde", "accent": "#844474"},
-  {"key": "photon_theme_relay_deck", "name": "Relay Deck", "rarity": "common", "floor": "#1e1908", "glow": "#ffe59b", "accent": "#9b754a"},
-  {"key": "photon_theme_orchard", "name": "Plasma Orchard", "rarity": "uncommon", "floor": "#180c25", "glow": "#cb98ff", "accent": "#644383"},
-  {"key": "photon_theme_greenhouse", "name": "Orbital Greenhouse", "rarity": "uncommon", "floor": "#12151d", "glow": "#b5e2e1", "accent": "#426b76"},
-  {"key": "photon_theme_foundry", "name": "Violet Foundry", "rarity": "uncommon", "floor": "#1d1021", "glow": "#ff9cde", "accent": "#844474"},
-  {"key": "photon_theme_reservoir", "name": "Ion Reservoir", "rarity": "uncommon", "floor": "#1e1908", "glow": "#ffe59b", "accent": "#9b754a"},
-  {"key": "photon_theme_courtyard", "name": "Satellite Courtyard", "rarity": "uncommon", "floor": "#071a13", "glow": "#7dffb3", "accent": "#3d7b62"},
-  {"key": "photon_theme_spectrum", "name": "Spectrum Causeway", "rarity": "rare", "floor": "#12151d", "glow": "#b5e2e1", "accent": "#426b76"},
-  {"key": "photon_theme_hollow", "name": "Crystal Hollow", "rarity": "rare", "floor": "#1d1021", "glow": "#ff9cde", "accent": "#844474"},
-  {"key": "photon_theme_turbine", "name": "Aurora Turbine", "rarity": "rare", "floor": "#1e1908", "glow": "#ffe59b", "accent": "#9b754a"},
-  {"key": "photon_theme_vault", "name": "Magnetic Vault", "rarity": "rare", "floor": "#071a13", "glow": "#7dffb3", "accent": "#3d7b62"},
-  {"key": "photon_theme_catwalk", "name": "Lunar Catwalk", "rarity": "rare", "floor": "#180c25", "glow": "#cb98ff", "accent": "#644383"},
-  {"key": "photon_theme_tesseract", "name": "Tesseract Hall", "rarity": "epic", "floor": "#1d1021", "glow": "#ff9cde", "accent": "#844474"},
-  {"key": "photon_theme_supercell", "name": "Supercell Lab", "rarity": "epic", "floor": "#1e1908", "glow": "#ffe59b", "accent": "#9b754a"},
-  {"key": "photon_theme_geode", "name": "Living Geode", "rarity": "epic", "floor": "#071a13", "glow": "#7dffb3", "accent": "#3d7b62"},
-  {"key": "photon_theme_spire", "name": "Thunder Spire", "rarity": "epic", "floor": "#180c25", "glow": "#cb98ff", "accent": "#644383"},
-  {"key": "photon_theme_equinox", "name": "Equinox Pavilion", "rarity": "epic", "floor": "#12151d", "glow": "#b5e2e1", "accent": "#426b76"},
-  {"key": "photon_theme_solstice", "name": "Solstice Crown", "rarity": "legendary", "floor": "#1e1908", "glow": "#ffe59b", "accent": "#9b754a"},
-  {"key": "photon_theme_meridian", "name": "Celestial Meridian", "rarity": "legendary", "floor": "#071a13", "glow": "#7dffb3", "accent": "#3d7b62"},
-  {"key": "photon_theme_heliosphere", "name": "Heliosphere", "rarity": "legendary", "floor": "#180c25", "glow": "#cb98ff", "accent": "#644383"},
-  {"key": "photon_theme_parallax", "name": "Parallax Palace", "rarity": "legendary", "floor": "#12151d", "glow": "#b5e2e1", "accent": "#426b76"},
-  {"key": "photon_theme_firmament", "name": "Glass Firmament", "rarity": "legendary", "floor": "#1d1021", "glow": "#ff9cde", "accent": "#844474"},
-  {"key": "photon_theme_eventide", "name": "Eventide Nexus", "rarity": "mythic", "floor": "#071a13", "glow": "#7dffb3", "accent": "#3d7b62"},
-  {"key": "photon_theme_genesis", "name": "Genesis Well", "rarity": "mythic", "floor": "#180c25", "glow": "#cb98ff", "accent": "#644383"},
-  {"key": "photon_theme_omnidrome", "name": "Omnidrome", "rarity": "mythic", "floor": "#12151d", "glow": "#b5e2e1", "accent": "#426b76"},
-  {"key": "photon_theme_eternity", "name": "Eternity Fold", "rarity": "mythic", "floor": "#1d1021", "glow": "#ff9cde", "accent": "#844474"},
-  {"key": "photon_theme_zenith", "name": "Zenith Beyond", "rarity": "mythic", "floor": "#1e1908", "glow": "#ffe59b", "accent": "#9b754a"},
+const THEME_SPECS = [
+  ["cobalt", "Cobalt Circuit", "common", "#091b31", "#41d9ff", "#18587a", "circuit", 24],
+  ["hangar", "Orbital Hangar", "common", "#152027", "#94ffa2", "#405965", "deck", 31],
+  ["terminal", "Neon Terminal", "common", "#181025", "#fa8bff", "#544077", "bars", 38],
+  ["reactor", "Reactor Core", "uncommon", "#17270f", "#d0ff43", "#547a17", "vents", 45],
+  ["polar", "Polar Array", "uncommon", "#132532", "#e0faff", "#4588ad", "shards", 52],
+  ["sunset", "Solar Dock", "uncommon", "#32141c", "#ffa474", "#9f4159", "beams", 59],
+  ["abyss", "Abyssal Relay", "rare", "#050d25", "#686bff", "#373484", "rings", 66],
+  ["quartz", "Quantum Quartz", "rare", "#251334", "#e6b7ff", "#895bc2", "facets", 73],
+  ["mars", "Martian Outpost", "rare", "#301b16", "#ff7549", "#8d4634", "dunes", 80],
+  ["storm", "Tesla Storm", "epic", "#111133", "#bde8ff", "#634de0", "bolts", 28],
+  ["void", "Void Cathedral", "epic", "#160c23", "#f647e9", "#61235b", "arches", 35],
+  ["garden", "Bio-Neon Garden", "epic", "#06231e", "#47ffc8", "#178662", "leaves", 42],
+  ["nova", "Supernova Station", "legendary", "#35100d", "#ffe35a", "#ec542a", "rays", 49],
+  ["chrono", "Chronosphere", "legendary", "#161e36", "#77ffef", "#896cff", "dials", 56],
+  ["prism", "Prism Citadel", "legendary", "#242037", "#fff4f9", "#ff71c9", "prism", 63],
+  ["singularity", "Singularity", "mythic", "#020207", "#e8d6ff", "#7140ce", "rings", 70],
+  ["celestial", "Celestial Engine", "mythic", "#101735", "#ffe6a0", "#5c92d9", "stars", 77],
+  ["arcade", "Arcade Atrium", "common", "#122420", "#65f5bd", "#40756b", "checks", 25],
+  ["tidal", "Tidal Generator", "uncommon", "#081d35", "#5ce2ff", "#276c8a", "waves", 32],
+  ["blossom", "Ion Blossom", "rare", "#32102e", "#ffb4e9", "#9c477e", "petals", 39],
+  ["eclipse", "Eclipse Observatory", "epic", "#100c22", "#ffb24c", "#684c9c", "eclipse", 46],
+  ["aurora", "Aurora Palace", "legendary", "#07242d", "#cdffd9", "#9575ec", "ribbons", 53],
+  ["infinity", "Infinity Spire", "mythic", "#090722", "#f4dfff", "#d96bff", "hologram", 60],
+  ["elysium", "Elysium Gate", "mythic", "#211d06", "#fff7a2", "#b6a9ef", "sunburst", 67],
+  ["switchyard", "Switchyard Nine", "common", "#071c14", "#88fbb0", "#285e43", "rails", 74],
+  ["harbor", "Starlight Harbor", "common", "#09152c", "#c8d7ff", "#4c5796", "stars", 81],
+  ["tram", "Moon Tram Depot", "common", "#151c28", "#f9e6ca", "#677586", "ties", 29],
+  ["market", "Night Market", "common", "#250f20", "#ffb784", "#a14665", "stalls", 36],
+  ["relay_deck", "Relay Deck", "common", "#202212", "#e1f2aa", "#7b824d", "bars", 43],
+  ["orchard", "Plasma Orchard", "uncommon", "#280d26", "#f08dfc", "#893967", "leaves", 50],
+  ["greenhouse", "Orbital Greenhouse", "uncommon", "#092515", "#c3ff93", "#3d7b38", "grid", 57],
+  ["foundry", "Violet Foundry", "uncommon", "#805baa", "#9cffb0", "#b080ea", "chevrons", 64],
+  ["reservoir", "Ion Reservoir", "uncommon", "#082234", "#78e9df", "#1e735f", "waves", 71],
+  ["courtyard", "Satellite Courtyard", "uncommon", "#151a35", "#ffb9eb", "#66508e", "rings", 78],
+  ["spectrum", "Spectrum Causeway", "rare", "#171429", "#ffe1ff", "#a459b8", "prism", 26],
+  ["hollow", "Crystal Hollow", "rare", "#0e242b", "#bcfffb", "#689cac", "facets", 33],
+  ["turbine", "Aurora Turbine", "rare", "#0a2532", "#c1ffe5", "#538ce6", "ribbons", 40],
+  ["vault", "Magnetic Vault", "rare", "#291827", "#ffb8d1", "#834f7e", "poles", 47],
+  ["catwalk", "Lunar Catwalk", "rare", "#151922", "#e4ecff", "#697585", "rails", 54],
+  ["tesseract", "Tesseract Hall", "epic", "#140f30", "#aeb9ff", "#6a4bca", "cubes", 61],
+  ["supercell", "Supercell Lab", "epic", "#182434", "#feffa6", "#50a5b4", "bolts", 68],
+  ["geode", "Living Geode", "epic", "#20162a", "#fbc8fe", "#9971a8", "facets", 75],
+  ["spire", "Thunder Spire", "epic", "#122038", "#afecff", "#356bc8", "bolts", 82],
+  ["equinox", "Equinox Pavilion", "epic", "#271522", "#ffd4a1", "#8a5a65", "beams", 30],
+  ["solstice", "Solstice Crown", "legendary", "#311b1c", "#ffc985", "#a85349", "sunburst", 37],
+  ["meridian", "Celestial Meridian", "legendary", "#12231e", "#affff4", "#467a70", "arcs", 44],
+  ["heliosphere", "Heliosphere", "legendary", "#3a190c", "#ffe7a1", "#d66b34", "rays", 51],
+  ["parallax", "Parallax Palace", "legendary", "#17152d", "#f0a9fa", "#6d4fa9", "parallax", 58],
+  ["firmament", "Glass Firmament", "legendary", "#122432", "#e2fafe", "#5b82a4", "panes", 65],
+  ["eventide", "Eventide Nexus", "mythic", "#201225", "#ffabdc", "#8a4194", "stars", 72],
+  ["genesis", "Genesis Well", "mythic", "#25162d", "#dba6ff", "#a7606f", "eclipse", 79],
+  ["omnidrome", "Omnidrome", "mythic", "#0d2530", "#b0ffef", "#b16ade", "hologram", 27],
+  ["eternity", "Eternity Fold", "mythic", "#270e29", "#f9d6ff", "#7e51e5", "folds", 34],
+  ["zenith", "Zenith Beyond", "mythic", "#121d37", "#e6fff0", "#b77fe7", "sunrise", 41],
 ] as const;
+
+export const PHOTON_THEMES = THEME_SPECS.map(([id, name, rarity, floor, glow, accent, motif, scale]) => ({
+  key: `photon_theme_${id}`, name, rarity, floor, glow, accent, motif, scale,
+}));
+
 export const DEFAULT_PHOTON_THEME = {
   key: "default",
   name: "Laserdrome",
   rarity: "default",
-  floor: "#08090c",
-  glow: "#6bff82",
-  accent: "#793fc3",
+  floor: "#030504",
+  glow: "#53ff93",
+  accent: "#0d3b20",
+  motif: "deck",
+  scale: 54,
 } as const;
+
+export type PhotonTheme = typeof DEFAULT_PHOTON_THEME | (typeof PHOTON_THEMES)[number];
+
+export function photonThemeStyle(theme: PhotonTheme) {
+  return {
+    "--photon-floor": theme.floor,
+    "--photon-glow": theme.glow,
+    "--photon-accent": theme.accent,
+    "--photon-pattern-scale": `${theme.scale}px`,
+  };
+}
 export type PhotonBoxItem = {
   kind: "character" | "skin" | "theme" | "gems" | "stardust";
   key: string;

@@ -14,7 +14,7 @@ import { PHOTON_GUIDE } from "./photon-guide";
 import { PhotonCollection, type PhotonRewardView } from "./photon-collection";
 import {PhotonRace} from "./photon-race";
 import { PhotonAvatar } from "./photon-avatar";
-import { DEFAULT_PHOTON_THEME, PHOTON_THEMES } from "./photon-collection-rules";
+import { DEFAULT_PHOTON_THEME, PHOTON_THEMES, photonThemeStyle } from "./photon-collection-rules";
 import {
   activatePhotonSaber,
   advancePhotonRun,
@@ -521,13 +521,9 @@ export function PhotonFury({
   );
   const chosenTheme =
     PHOTON_THEMES.find((t) => t.key === theme) ?? DEFAULT_PHOTON_THEME;
-  const themeStyle = {
-    "--photon-floor": chosenTheme.floor,
-    "--photon-glow": chosenTheme.glow,
-    "--photon-accent": chosenTheme.accent,
-  } as CSSProperties;
+  const themeStyle = photonThemeStyle(chosenTheme) as CSSProperties;
 
-  if(raceOpen&&userId)return <PhotonRace userId={userId} level={level} owned={owned} photons={balance} stardust={stardust} onStardust={onStardust} onBalance={setBalance} onUnlock={onRaceUnlock} onExit={()=>setRaceOpen(false)}/>;
+  if(raceOpen&&userId)return <PhotonRace theme={chosenTheme} userId={userId} level={level} owned={owned} photons={balance} stardust={stardust} onStardust={onStardust} onBalance={setBalance} onUnlock={onRaceUnlock} onExit={()=>setRaceOpen(false)}/>;
   return (
     <section
       className={`photon-panel photon-futuristic theme-${theme}`}
@@ -768,7 +764,8 @@ export function PhotonFury({
                   <i />
                 </div>
                 <div
-                  className={`road photon-arena${run.guardUntil > run.elapsed ? " guarding" : ""}${run.needleUntil > run.elapsed ? " needled" : ""}${run.stage === "chaos" ? " photon-chaos" : ""}`}
+                  className={`road photon-arena photon-track${run.guardUntil > run.elapsed ? " guarding" : ""}${run.needleUntil > run.elapsed ? " needled" : ""}${run.stage === "chaos" ? " photon-chaos" : ""}`}
+                  data-track-motif={chosenTheme.motif}
                   onPointerDown={(event) => {
                     gesture.current = { x: event.clientX, y: event.clientY };
                   }}

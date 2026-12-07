@@ -33,7 +33,10 @@ test('actual collection SSR renders 176 paid skins plus 16 default looks, 54 the
   assert.equal((html.match(/CLASS="photon-skin-preview"/gi)||[]).length,192);
   assert.match(html,/MYSTERY BOX · 200 PHOTONS/);
   assert.match(html,/CHARACTER LOCKED/);assert.match(html,/>DEFAULT</);assert.match(html,/>EQUIPPED</);
-  assert.match(html,/grid-template-columns:repeat\(3/);assert.match(html,/grid-template-columns:repeat\(5/);
+  assert.match(html,/grid-template-columns:repeat\(3/);
+  assert.equal((html.match(/photon-track photon-track-preview/g)||[]).length,55);
+  assert.match(html,/data-track-motif="facets"/);
+  assert.match(html,/--photon-floor:#805baa/);
   assert.doesNotMatch(html,/BUY CHARACTER|DIRECT UNLOCK/);
 });
 test('actual avatar uses the selected skin only on its own character and retains correct four-lane coordinates',()=>{
@@ -45,10 +48,11 @@ test('actual avatar uses the selected skin only on its own character and retains
 test('actual reward result rendering distinguishes new rewards,duplicates and Gem bonuses',()=>{
   const html=renderToStaticMarkup(React.createElement(PhotonCollection,{...props,results:[
     {kind:'character',key:'photon_tick',is_new:true},
-    {kind:'skin',key:'photon_tick_pro',is_new:false,duplicate_gems:10},
+    {kind:'skin',key:'photon_tick_pro',name:'Stale catalog label',is_new:false,duplicate_gems:10},
     {kind:'gems',key:'gems',amount:20},
     {kind:'stardust',key:'stardust_75',amount:75},
   ]}));
   assert.match(html,/Chrono Pilot/);assert.match(html,/DUPLICATE · \+10 GEMS/);assert.match(html,/\+20 GEMS/);assert.match(html,/>NEW</);
+  assert.doesNotMatch(html,/Stale catalog label/);
   assert.match(html,/\+75 STARDUST/);
 });

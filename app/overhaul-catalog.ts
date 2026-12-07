@@ -13,7 +13,7 @@ export const OVERHAUL_CHARACTERS: readonly OverhaulCharacter[] = [
     "maxHp": 3,
     "legacyRuntime": false,
     "ability": "MOMENTUM",
-    "description": "Earn 14% more score. Hardcore’s 2× mode multiplier becomes 2.28× after Ace’s bonus; movement speed does not multiply score."
+    "description": "Earn 14% more score. In Impossible, Ace’s bonus raises the score multiplier from 2× to 2.28×. Movement speed does not multiply score."
   },
   {
     "key": "runner_dash",

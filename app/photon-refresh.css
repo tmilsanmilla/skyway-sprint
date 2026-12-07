@@ -1,9 +1,6 @@
-/* Photon-only visual layer: black running surface and green track markings. */
+/* Laserdrome defaults to black and green; equipped themes supply the track palette. */
 .photon-futuristic {
   --photon-panel: #080e22;
-  --photon-track-floor: #020805;
-  --photon-track-glow: #53ff93;
-  --photon-track-accent: #0d3b20;
   color-scheme: dark;
   color: #edfaff;
   border-radius: 18px;
@@ -52,7 +49,44 @@
   border-radius: 12px;
   margin-inline: 12px;
   width: calc(100% - 24px);
-  background: #020805;
+  background: var(--photon-floor, #030504);
+}
+.photon-track {
+  --track-ink: color-mix(in srgb, var(--photon-glow, #53ff93) 25%, transparent);
+  --track-color: color-mix(in srgb, var(--photon-accent, #0d3b20) 45%, var(--photon-floor, #030504));
+  --track-tile: var(--photon-pattern-scale, 54px);
+  --track-pattern: repeating-linear-gradient(0deg, var(--track-ink) 0 2px, transparent 2px var(--track-tile));
+  --track-divider: linear-gradient(var(--photon-glow), var(--photon-glow));
+  --track-surface: linear-gradient(90deg, var(--photon-floor), var(--track-color), var(--photon-floor));
+}
+.photon-track:is([data-track-motif="circuit"], [data-track-motif="grid"], [data-track-motif="stalls"], [data-track-motif="checks"]) {
+  --track-pattern: repeating-linear-gradient(90deg, transparent 0 calc(var(--track-tile) - 2px), var(--track-ink) 0 var(--track-tile)), repeating-linear-gradient(0deg, transparent 0 calc(var(--track-tile) - 2px), var(--track-ink) 0 var(--track-tile));
+}
+.photon-track:is([data-track-motif="bars"], [data-track-motif="vents"], [data-track-motif="ties"], [data-track-motif="rails"], [data-track-motif="poles"]) {
+  --track-pattern: repeating-linear-gradient(0deg, transparent 0 calc(var(--track-tile) - 8px), var(--track-ink) 0 var(--track-tile));
+  --track-divider: repeating-linear-gradient(0deg, var(--photon-glow) 0 14px, transparent 14px 21px);
+}
+.photon-track:is([data-track-motif="facets"], [data-track-motif="shards"], [data-track-motif="prism"], [data-track-motif="cubes"], [data-track-motif="panes"]) {
+  --track-pattern: repeating-linear-gradient(38deg, transparent 0 var(--track-tile), var(--track-ink) 0 calc(var(--track-tile) + 2px)), repeating-linear-gradient(142deg, transparent 0 var(--track-tile), var(--track-ink) 0 calc(var(--track-tile) + 2px));
+}
+.photon-track:is([data-track-motif="beams"], [data-track-motif="parallax"], [data-track-motif="folds"], [data-track-motif="chevrons"], [data-track-motif="bolts"]) {
+  --track-pattern: repeating-linear-gradient(55deg, transparent 0 calc(var(--track-tile) - 6px), var(--track-ink) 0 var(--track-tile));
+}
+.photon-track:is([data-track-motif="rings"], [data-track-motif="dials"], [data-track-motif="arcs"], [data-track-motif="arches"], [data-track-motif="eclipse"]) {
+  --track-pattern: repeating-radial-gradient(ellipse at 50% 12%, transparent 0 calc(var(--track-tile) - 3px), var(--track-ink) 0 var(--track-tile));
+}
+.photon-track:is([data-track-motif="leaves"], [data-track-motif="waves"], [data-track-motif="ribbons"], [data-track-motif="petals"], [data-track-motif="dunes"]) {
+  --track-pattern: repeating-radial-gradient(ellipse at 0 20%, var(--track-ink) 0 3px, transparent 4px var(--track-tile)), repeating-radial-gradient(ellipse at 100% 70%, var(--track-ink) 0 2px, transparent 3px var(--track-tile));
+  --track-divider: repeating-linear-gradient(0deg, var(--photon-glow) 0 24px, transparent 24px 30px);
+}
+.photon-track:is([data-track-motif="stars"], [data-track-motif="hologram"]) {
+  --track-pattern: radial-gradient(ellipse at center, var(--photon-glow) 0 1px, transparent 3px) 0 0 / var(--track-tile) var(--track-tile), linear-gradient(135deg, #84eaff22, transparent 35%, #ff87e133 60%, transparent);
+}
+.photon-track:is([data-track-motif="sunrise"], [data-track-motif="sunburst"], [data-track-motif="rays"]) {
+  --track-pattern: repeating-conic-gradient(from 155deg at 50% 0%, transparent 0deg 13deg, var(--track-ink) 14deg 18deg), repeating-linear-gradient(0deg, transparent 0 var(--track-tile), var(--track-ink) 0 calc(var(--track-tile) + 2px));
+}
+.photon-track-preview {
+  background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), var(--track-ink) 0 25%), var(--track-pattern), var(--track-surface);
 }
 .photon-futuristic .photon-arena {
   inset: 0;
@@ -63,17 +97,16 @@
   translate: none;
   border-radius: 10px;
   background:
-    linear-gradient(90deg, #0007, transparent 20% 80%, #0007),
-    repeating-linear-gradient(0deg, transparent 0 53px, color-mix(in srgb, var(--photon-track-glow) 18%, transparent) 54px 55px),
-    linear-gradient(90deg, var(--photon-track-floor), color-mix(in srgb, var(--photon-track-accent) 35%, var(--photon-track-floor)), var(--photon-track-floor));
-  box-shadow: inset 0 0 45px #0009, inset 0 0 0 1px var(--photon-track-glow);
+    var(--track-pattern),
+    var(--track-surface);
+  box-shadow: inset 0 0 35px #0006, inset 0 0 0 1px var(--photon-glow);
   animation: photonArenaFlow 2.5s linear infinite;
 }
 .photon-futuristic .photon-arena::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(ellipse at 50% 0, color-mix(in srgb, var(--photon-track-glow) 22%, transparent), transparent 65%);
+  background: radial-gradient(ellipse at 50% 0, var(--track-ink), transparent 65%);
   pointer-events: none;
 }
 .photon-futuristic .photon-arena::after {
@@ -82,15 +115,15 @@
   inset: 0;
   pointer-events: none;
   background: repeating-linear-gradient(0deg, #ffffff03 0 1px, transparent 1px 4px);
-  border-inline: 9px solid color-mix(in srgb, var(--photon-track-glow) 16%, transparent);
+  border-inline: 9px solid var(--track-ink);
 }
 .photon-futuristic .photon-arena .lane-divider {
   width: 2px;
   height: 100%;
   opacity: .5;
-  background: var(--photon-track-glow);
+  background: var(--track-divider);
   border: 0;
-  box-shadow: 0 0 9px var(--photon-track-glow);
+  box-shadow: 0 0 9px var(--photon-glow);
 }
 .photon-futuristic .photon-obstacle { filter: drop-shadow(0 0 9px var(--photon-glow)); z-index: 4; }
 .photon-futuristic .photon-obstacle.laser-target { pointer-events: auto; }
@@ -144,9 +177,40 @@
 .photon-futuristic .photon-skin-pro .body { background: repeating-linear-gradient(45deg, #eafbff 0 3px, var(--photon-skin-color) 4px 9px, #132646 10px 14px); box-shadow: 0 0 16px var(--photon-skin-color); }
 .photon-futuristic .photon-skin-divine .body { background: linear-gradient(135deg, #fffad9, var(--photon-skin-color), #fff); box-shadow: 0 0 25px var(--photon-skin-color); }
 .photon-futuristic .photon-skin-divine .head { border-color: #fff4b6; box-shadow: 0 0 14px #fff4b6; }
+.photon-futuristic .photon-skin-simplistic .body {
+  background: var(--photon-skin-color);
+  border-color: color-mix(in srgb, var(--photon-skin-color) 75%, black);
+}
+.photon-futuristic .photon-skin-variant-two .arm,
+.photon-futuristic .photon-skin-variant-two .leg {
+  background: color-mix(in srgb, var(--photon-skin-color) 48%, #121126);
+  border-color: color-mix(in srgb, var(--photon-skin-color) 68%, #fff);
+}
+.photon-futuristic .photon-skin-intermediate.photon-skin-variant-two .body {
+  background: linear-gradient(123deg, var(--photon-skin-color) 0 43%, #f9faf4 44% 53%, #211833 54%);
+  background-size: 100% 100%;
+}
+.photon-futuristic .photon-skin-pro.photon-skin-variant-two .body {
+  background: repeating-linear-gradient(-45deg, transparent 0 5px, #eefaff88 6px 7px), repeating-linear-gradient(45deg, var(--photon-skin-color) 0 7px, #112238 8px 11px);
+}
+.photon-futuristic .photon-skin-ascendant.photon-skin-variant-two .body {
+  background: conic-gradient(from 35deg at 55% 45%, #fcffff 0deg, var(--photon-skin-color) 95deg, #14213b 175deg, var(--photon-skin-color) 280deg, #fcffff);
+}
+.photon-futuristic .photon-skin-divine.photon-skin-variant-two .body {
+  background: radial-gradient(ellipse at 35% 20%, white, var(--photon-skin-color) 47%, #1b3154 100%);
+}
+.photon-futuristic .photon-skin-immortal.photon-skin-variant-two .body {
+  background: radial-gradient(circle, #fff 1px, transparent 2px) 0 0 / 11px 9px, linear-gradient(130deg, #ffe1fa, var(--photon-skin-color), #89fff2, #d9abff, #1a1d43);
+  box-shadow: 0 0 16px var(--photon-skin-color);
+}
+.photon-futuristic .photon-skin-immortal.photon-skin-variant-two .photon-skin-satellite {
+  color: #fff;
+  box-shadow: 0 0 5px #fff, 9px -4px 0 -1px #8afefa, -6px 8px 0 -1px #f9cffd;
+}
 .photon-futuristic .photon-skin-preview { display: block; position: relative; height: 120px; margin: 12px 0; background: radial-gradient(ellipse, #2e4565, #091326); border-radius: 8px; overflow: visible; }
 .photon-futuristic .photon-skin-preview .runner { left: 50%; top: 25px; transform: translateX(-50%); animation: none; }
 .photon-futuristic .photon-theme-grid button > span { border-radius: 5px; border: 1px solid #ffffff3d; }
+.photon-futuristic .photon-theme-grid { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 .photon-futuristic .photon-box-results article { border-radius: 8px; }
 .photon-futuristic .photon-needle-status { color: #ffd0eb; background: #3e123b; border-color: #ff79c2; }
 .photon-futuristic .photon-weapon strong { color: var(--photon-glow); }

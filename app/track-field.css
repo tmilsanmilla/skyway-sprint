@@ -29,3 +29,49 @@
 .photon-skin-mantle{position:absolute;inset:36% -20% 5%;z-index:-1;clip-path:polygon(20% 0,80% 0,100% 100%,50% 80%,0 100%);background:var(--photon-skin-color);opacity:.65}
 .photon-skin-satellite{position:absolute;top:-15%;right:-25%;width:8px;height:8px;border:2px solid var(--photon-skin-color);transform:rotate(45deg);box-shadow:0 0 9px var(--photon-skin-color)}
 @media(max-width:700px){.mode-select{grid-template-columns:repeat(2,minmax(0,1fr));width:100%;margin-inline:auto}.inventory-roster{padding:10px}.inventory-rarity-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.inventory-rarity-row>button{grid-template-columns:44px 1fr;min-height:86px;padding:7px}.inventory-rarity-row .character-portrait{width:38px;height:46px;transform:scale(.85);transform-origin:left center}.inventory-character-name b{font-size:10px}}
+
+/* Shared colors for equipped looks on the current SVG runners and their swatches. */
+:is(.overhaul-art-body, .inventory-skin-swatch).player-red_runner { --runner-skin-dark: #ab2926; --runner-skin-light: #ff8f7f; }
+:is(.overhaul-art-body, .inventory-skin-swatch).player-blue_runner { --runner-skin-dark: #244f9e; --runner-skin-light: #9acaff; }
+:is(.overhaul-art-body, .inventory-skin-swatch).player-gold_runner { --runner-skin-dark: #aa6908; --runner-skin-light: #ffe493; }
+:is(.overhaul-art-body, .inventory-skin-swatch).player-pixel_cap { --runner-skin-dark: #273365; --runner-skin-light: #bbb9ff; }
+:is(.overhaul-art-body, .inventory-skin-swatch).player-mint_scarf { --runner-skin-dark: #277763; --runner-skin-light: #98f7d6; }
+:is(.overhaul-art-body, .inventory-skin-swatch).player-comet_cape { --runner-skin-dark: #a43a17; --runner-skin-light: #ffc252; }
+:is(.overhaul-art-body, .inventory-skin-swatch).player-royal_runner { --runner-skin-dark: #742866; --runner-skin-light: #f2abd9; }
+:is(.overhaul-art-body, .inventory-skin-swatch).player-void_runner { --runner-skin-dark: #24183e; --runner-skin-light: #ab86f9; }
+:is(.overhaul-art-body, .inventory-skin-swatch).player-starforged_runner { --runner-skin-dark: #152d5a; --runner-skin-light: #ffdb74; }
+:is(.overhaul-art-body, .inventory-skin-swatch).player-celestial_runner { --runner-skin-dark: #7455bb; --runner-skin-light: #a5f0ff; }
+.inventory-cosmetic-grid .inventory-skin-swatch {
+  background: linear-gradient(135deg, var(--runner-skin-dark, #273365) 45%, var(--runner-skin-light, #a5d9ff) 46%);
+  color: white;
+  text-shadow: 0 1px 3px #000;
+}
+.overhaul-art-body:is(.player-pixel_cap, .player-comet_cape, .player-royal_runner)::after {
+  position: absolute;
+  pointer-events: none;
+}
+.overhaul-art-body.player-pixel_cap::after {
+  content: "";
+  inset: 0 17% auto;
+  height: 12%;
+  background: #3167c7;
+  box-shadow: 5px 4px 0 -1px #18293b;
+}
+.overhaul-art-body.player-comet_cape::after {
+  content: "";
+  inset: 40% auto 3% -12%;
+  width: 44%;
+  background: linear-gradient(#f97e22, #ffe493);
+  clip-path: polygon(16% 1%, 100% 7%, 52% 100%, 0 76%);
+}
+.overhaul-art-body.player-royal_runner::after {
+  content: "♛";
+  inset: -22% 0 auto;
+  text-align: center;
+  font-size: 1.3rem;
+  color: #ffcf63;
+  text-shadow: 1px 1px #742866;
+}
+@media(max-width:520px) {
+  .mode-select { grid-template-columns: minmax(0, 1fr); }
+}

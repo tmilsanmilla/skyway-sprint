@@ -364,10 +364,12 @@ export function AdminPlayerEditor({
   supabase,
   isMainAdmin,
   isActive,
+  onPlaytimeChanged,
 }: {
   supabase: SkywayRpcClient;
   isMainAdmin: boolean;
   isActive: boolean;
+  onPlaytimeChanged?: (userId: string) => void;
 }) {
   const [search, setSearch] = useState("");
   const [searching, setSearching] = useState(false);
@@ -829,7 +831,13 @@ export function AdminPlayerEditor({
           throw new Error("Starter characters cannot be granted or revoked.");
       }
       const commandResult =
-        parsed.action === "give_all"
+        parsed.action === "set_playtime"
+          ? await supabase.rpc("admin_set_account_playtime_v1", {
+              p_target_user_id: target.user_id,
+              p_minutes: parsed.value,
+              p_command_text: command,
+            })
+          : parsed.action === "give_all"
           ? await supabase.rpc("admin_give_catalog_v1", {
               p_target_user_id: target.user_id,
               p_item_kind: parsed.itemKind,
@@ -890,8 +898,11 @@ export function AdminPlayerEditor({
         message?: string;
       } | null;
       if (!result?.ok) throw new Error(result?.error || "Command was rejected.");
+      if (parsed.action === "set_playtime") onPlaytimeChanged?.(target.user_id);
       const completedMessage =
-        parsed.action.startsWith("ranked_")
+        parsed.action === "set_playtime"
+          ? `Saved ${result.value} minutes of playtime for ${target.username || target.email}.`
+          : parsed.action.startsWith("ranked_")
           ? `${parsed.action === "ranked_owned" ? "OWNS RANKED" : parsed.action === "ranked_games" ? "RANKED GAMES" : "ELO"}: ${result.value === null ? "NULL" : result.value ?? 0} · ${target.username || target.email}`
           : parsed.action === "check"
           ? `${parsed.statKey?.toUpperCase()}: ${result.value === null ? "NULL (Photon Fury is locked)" : result.value ?? 0} · ${target.username || target.email}`

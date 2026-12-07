@@ -15,6 +15,17 @@ export const VISIBLE_UPDATE_LIMIT = Number.POSITIVE_INFINITY;
  */
 export const UPDATE_LOG: readonly UpdateLogEntry[] = [
   {
+    id: "2026-12-07-laserdrome-and-unlocks",
+    publishedAt: "2026-12-07T05:00:00Z",
+    title: "LASERDROME THEMES + ENDLESS UNLOCKS",
+    changes: [
+      "Endless opens with the original Normal, Hardcore and Impossible difficulties for guests and signed-in players.",
+      "The unlocks tab shows how much gameplay time you have saved and when each feature opens.",
+      "Laserdrome has black pavement and green lights. Equipping a different theme changes the colors and lane markings in Photon Fury and Photon Race.",
+      "Each Photon character keeps six original looks and gets six redesigned skins with distinct names and patterns.",
+    ],
+  },
+  {
     id: "2026-11-25-road-and-inventory",
     publishedAt: "2026-11-25T18:00:00Z",
     title: "CLASSIC ROAD + INVENTORY RESTORED",

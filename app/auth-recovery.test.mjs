@@ -5,7 +5,7 @@ import test from "node:test";
 const source = await readFile(new URL("./page.tsx", import.meta.url), "utf8");
 
 test("password recovery takes priority over stale signed-in and guest state", () => {
-  assert.match(source, /if \(recoveryToken \|\| \(!userEmail && !guest\)\)/);
+  assert.match(source, /if \(recoveryToken \|\| \(!userEmail && authPanelOpen\)\)/);
   assert.match(source, /if \(userEmail \|\| userIdRef\.current\) await signOut\(\)/);
   assert.match(source, /!recoveryToken && \(/);
 });

@@ -11,13 +11,15 @@ test("the level bar moves only in broad fifths, not exact XP percentages", () =>
 });
 test("the new player display exposes current XP and completed-run XP without a formula", () => {
   const card=readFileSync(new URL('./level-progress.tsx',import.meta.url),'utf8');
+  const progress=readFileSync(new URL('./progress-panel.tsx',import.meta.url),'utf8');
   const page=readFileSync(new URL('./page.tsx',import.meta.url),'utf8');
   assert.match(card,/player-level-xp/);
   assert.match(card,/earned.toLocaleString/);
   assert.match(card,/total.toLocaleString/);
   assert.match(card,/role="progressbar"/);
   assert.match(card,/aria-valuetext/);
-  assert.match(page,/<LevelProgress\s+level=\{playerProgression.level\}/);
+  assert.match(progress,/<LevelProgress\s+level=\{level\}/);
+  assert.match(page,/<ProgressPanel[\s\S]*?level=\{playerProgression.level\}/);
   assert.match(page,/run-xp-summary/);
   assert.match(page,/runXpTotal.toLocaleString/);
   assert.doesNotMatch(card,/R\^|score\s*\/\s*1[_,]?100|2\.2/);

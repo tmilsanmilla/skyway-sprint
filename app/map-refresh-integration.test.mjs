@@ -10,16 +10,32 @@ const {ruinsWaveProgress,ruinsWaveGate,mapRequestIsCurrent,shouldApplyTerminalFa
 const require=createRequire(import.meta.url);
 const oldTs=require.extensions['.ts'],oldTsx=require.extensions['.tsx'];
 const compile=(m,f)=>m._compile(ts.transpileModule(readFileSync(f,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},fileName:f}).outputText,f);
-let LevelProgress,DuelHub,ExtractionBoxCards;
+let LevelProgress,ProgressPanel,DuelHub,ExtractionBoxCards;
 try{
  require.extensions['.ts']=compile;require.extensions['.tsx']=compile;
  ({LevelProgress}=require('./level-progress.tsx'));({DuelHub}=require('./duel-menus.tsx'));({ExtractionBoxCards}=require('./extraction-box-cards.tsx'));
+ ({ProgressPanel}=require('./progress-panel.tsx'));
 }finally{
  if(oldTs)require.extensions['.ts']=oldTs;else delete require.extensions['.ts'];
  if(oldTsx)require.extensions['.tsx']=oldTsx;else delete require.extensions['.tsx'];
 }
 const render=(component,props)=>renderToStaticMarkup(React.createElement(component,props));
 const noop=()=>{};
+test('Unlocks shows the starter roster and each earned milestone for guests and signed-in players', () => {
+  const props = { level: 1, xp: 0, requiredXp: 100, guest: false, onSignIn: noop };
+  const guest = render(ProgressPanel, { ...props, savedSeconds: 21600, guest: true });
+  assert.match(guest, /<h1[^>]*>Unlocks<\/h1>/);
+  assert.match(guest, /10 characters per class/);
+  assert.match(guest, /Sign in to save playtime/);
+  assert.match(guest, /1h 30m until 1v1 and Quests/);
+  for (const [savedSeconds, unlockedRows] of [[0, 1], [5399, 1], [5400, 2], [10799, 2], [10800, 3], [21599, 3], [21600, 4]]) {
+    const html = render(ProgressPanel, { ...props, savedSeconds });
+    assert.equal((html.match(/data-unlocked="true"/g) || []).length, unlockedRows);
+    assert.equal((html.match(/<progress /g) || []).length, 3);
+    assert.doesNotMatch(html, /Sign in to save playtime/);
+    assert.ok(html.includes("All playtime milestones unlocked") === (unlockedRows === 4));
+  }
+});
 test('actual LevelProgress shows95/800 accessible XP, sanitizes invalid input and never shows a formula',()=>{
  const html=render(LevelProgress,{level:4,xp:95,required:800});
  assert.match(html,/95 \/ 800 XP/);assert.match(html,/aria-valuenow="95"/);assert.match(html,/aria-valuemax="800"/);assert.match(html,/width:11.875%/);

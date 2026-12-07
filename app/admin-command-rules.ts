@@ -1,5 +1,6 @@
 /** Typed command grammar only. SQL endpoints independently enforce every rule. */
 import { MASTERIES } from "./mastery-rules.ts";
+import { PLAYTIME } from "./account-playtime.ts";
 export const ADMIN_BALANCE_LIMIT = 1_000_000_000;
 export const ADMIN_SCORE_LIMIT = 1_000_000_000_000;
 export const ADMIN_BAN_MINUTES_LIMIT = 52_596_000; // Existing 100-year safety ceiling.
@@ -11,7 +12,7 @@ export const PROTECTED_PHOTON_CHARACTERS = new Set([
 ]);
 export const ADMIN_SKIN_TIERS = ["simplistic", "intermediate", "intermediate_2", "pro", "pro_2", "ascendant", "ascendant_2", "divine", "divine_2", "immortal", "immortal_2"] as const;
 export type AdminCommand = {
-  action: "give_all" | "grant" | "revoke" | "set" | "check" | "ban" | "unban" | "rpta" | "rptb" | "rptc" | "photon_grant" | "photon_revoke" | "appeal_accept_all" | "appeal_reject_all" | "appeal_count" | "ranked_owned" | "ranked_elo" | "ranked_games" | "mastery_reset";
+  action: "give_all" | "set_playtime" | "grant" | "revoke" | "set" | "check" | "ban" | "unban" | "rpta" | "rptb" | "rptc" | "photon_grant" | "photon_revoke" | "appeal_accept_all" | "appeal_reject_all" | "appeal_count" | "ranked_owned" | "ranked_elo" | "ranked_games" | "mastery_reset";
   targetText?: string;
   itemKind?: string;
   itemName?: string;
@@ -26,6 +27,7 @@ export type AdminCommand = {
 export const BASE_ADMIN_COMMANDS = [
   "/give character: all ", "/give cosmetic: all ", "/grant cosmetic [", "/grant character [", "/grant mastery [", "/revoke cosmetic [", "/revoke character [", "/revoke mastery [",
   "/set gems 100", "/set photons 100", "/set stardust 100", "/set high score 25000",
+  "/time [username] 360",
   "/check gems", "/check photons", "/check stardust", "/rpta", "/rptb", "/rptc",
   "/upfch", "/lpfch", "/upfski", "/lpfski", "/upfth", "/lpfth", "/ban username/email 1440", "/unban username/email",
   "/rejapp", "/accapp", "/numapp", "/ownsr", "/elo", "/numrg", "/upfw", "/rpfw", "/resetmastery",
@@ -59,6 +61,19 @@ export function parseAdminCommand(raw: string, hasSelectedPlayer = false): Admin
   if (/^\/bann\b/i.test(command)) throw new Error("Use /ban username/email minutes. Use 0 minutes for a permanent ban.");
   if (/^\/(?:set|check|grant|revoke)\b.*\b(?:coins?|obstacle[_ ]*points?|versus[_ ]*points?|melons?)\b/i.test(command))
     throw new Error("Coin balances are gameplay-only and cannot be changed by admin commands.");
+  const time = command.match(/^\/time(?:\s+(.+))?$/i);
+  if (time) {
+    const args = time[1] ? argumentsFor(time[1]) : [];
+    if (args.length < 1 || args.length > 2 || !args[0]) {
+      throw new Error("Use /time [exact username] or /time [exact username] [minutes].");
+    }
+    const limit = PLAYTIME.full / 60;
+    return {
+      action: "set_playtime",
+      targetText: args[0],
+      value: args.length === 2 ? wholeNumber(args[1], limit, "Playtime minutes") : limit,
+    };
+  }
   const give = command.match(/^\/give\s+([a-z-]+)\s*:\s*all(?:\s+(.+))?$/i);
   if (give) {
     const aliases = {

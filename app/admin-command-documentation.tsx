@@ -16,6 +16,7 @@ export const ADMIN_COMMAND_DOCUMENTATION = [
   ["/set photons [amount] [username]", "Set photons for a player who owns Photon Fury; a locked mode is unchanged."],
   ["/set stardust [amount] [username]", "Set account stardust to a non-negative whole number, up to 1,000,000,000."],
   ["/set high score [amount] [username]", "Set high score to a non-negative whole number, up to 1,000,000,000,000."],
+  ["/time [username] [minutes]", "Set unlock playtime to 0–360 minutes. Omit minutes to set 360. Past run records are preserved."],
   ["/check gems [username]", "Read the account gem balance."],
   ["/check photons [username]", "Read photons; returns NULL when Photon Fury is locked."],
   ["/check stardust [username]", "Read the account stardust balance."],

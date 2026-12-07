@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import {
   PHOTON_CHARACTERS,
   PHOTON_WEAPONS,
@@ -10,6 +11,7 @@ import {
   PHOTON_THEMES,
   PHOTON_BOX_COST,
   DEFAULT_PHOTON_THEME,
+  photonThemeStyle,
 } from "./photon-collection-rules";
 import { PhotonAvatar } from "./photon-avatar";
 export type PhotonRewardView = {
@@ -111,10 +113,10 @@ export function PhotonCollection({
             {results.map((r, i) => (
               <article key={i}>
                 <b>
-                  {r.name ??
-                    PHOTON_CHARACTERS[r.key as PhotonCharacterKey]?.name ??
+                  {PHOTON_CHARACTERS[r.key as PhotonCharacterKey]?.name ??
                     PHOTON_SKINS.find((s) => s.key === r.key)?.name ??
                     PHOTON_THEMES.find((t) => t.key === r.key)?.name ??
+                    r.name ??
                     r.key}
                 </b>
                 <small>
@@ -173,7 +175,7 @@ export function PhotonCollection({
       <details className="photon-category">
         <summary>LASERDROME THEMES</summary>
         <p>Cosmetic environments only; no gameplay bonuses.</p>
-        <div className="photon-theme-grid" style={{ gridTemplateColumns: "repeat(5, minmax(0, 1fr))" }}>
+        <div className="photon-theme-grid">
           {[DEFAULT_PHOTON_THEME, ...PHOTON_THEMES].map((t) => (
             <button
               key={t.key}
@@ -186,16 +188,15 @@ export function PhotonCollection({
               onClick={() => onTheme(t.key)}
             >
               <span
-                style={{
-                  background: `repeating-linear-gradient(90deg,transparent 0 22%,${t.glow} 23% 25%),linear-gradient(${t.floor},${t.accent})`,
-                }}
+                className="photon-track photon-track-preview"
+                data-track-motif={t.motif}
+                style={photonThemeStyle(t) as CSSProperties}
+                aria-hidden="true"
               />
               <b>{t.name}</b>
               <small>
                 {t.rarity.toUpperCase()} ·{" "}
-                {t.key === "default" || themes.includes(t.key)
-                  ? "OWNED"
-                  : "LOCKED"}
+                {theme === t.key ? "EQUIPPED" : t.key === "default" || themes.includes(t.key) ? "OWNED" : "LOCKED"}
               </small>
             </button>
           ))}

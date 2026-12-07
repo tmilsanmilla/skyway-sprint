@@ -9651,30 +9651,11 @@ footer p small {
     padding: 7px;
   }
 }
-.game-layout.has-player-level.view-endless .game-card {
-  height: min(753px, calc(100dvh - 276px));
-}
-.game-layout.has-player-level.view-versus .game-card {
-  height: min(738px, calc(100dvh - 192px));
-}
-
-@media (max-width: 1050px) {
-  .game-layout.has-player-level.view-endless .game-card {
-    height: min(628px, calc(100dvh - 270px));
-  }
-}
 @media (max-width: 700px) {
   .report-utility-bar {
     top: max(6px, env(safe-area-inset-top));
     min-height: 40px;
     padding: 0 5px;
-  }
-  .game-layout.has-player-level.view-endless .game-card {
-    height: calc(100dvh - 202px);
-  }
-  .game-layout.has-player-level.view-versus .game-card {
-    height: calc(100dvh - 161px);
-    min-height: 0;
   }
 }
 
@@ -14340,16 +14321,10 @@ footer p small {
 .game-layout.view-modes .game-card {
   height: min(790px, calc(100dvh - 140px));
 }
-.game-layout.has-player-level.view-modes .game-card {
-  height: min(738px, calc(100dvh - 192px));
-}
 @media (max-width: 600px) {
   .game-layout.view-modes .game-card {
     height: calc(100dvh - 113px);
     min-height: 0;
-  }
-  .game-layout.has-player-level.view-modes .game-card {
-    height: calc(100dvh - 161px);
   }
   .match-setup-panel {
     padding: 16px;
@@ -14496,8 +14471,131 @@ footer p small {
 .mode-actions.endless-only {
   grid-template-columns: minmax(180px, 230px);
 }
-.playtime-unlock-status {
-  margin: 0;
-  text-align: center;
+.lobby-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 135px));
+}
+.lobby-actions > button {
+  min-width: 0;
+}
+.lobby-actions .action-progress {
+  background: #ffe3a6;
+}
+.lobby-actions .action-progress[aria-pressed="true"] {
+  color: #fffaf0;
+  background: var(--ink);
+  box-shadow: 4px 4px 0 var(--orange);
+}
+.lobby-actions > button:focus-visible,
+.progress-sign-in:focus-visible {
+  outline: 3px solid #136e8a;
+  outline-offset: 3px;
+}
+.progress-panel {
+  width: min(680px, calc(100% - 12px));
+  margin: 4px auto 16px;
+  padding: clamp(16px, 4vw, 32px);
+  border: 3px solid var(--ink);
+  box-shadow: 6px 6px 0 var(--ink);
+  background: #fffaf0;
+  color: var(--ink);
+}
+.progress-panel h1 {
+  margin: 0 0 14px;
+  font-size: clamp(26px, 5vw, 36px);
+  line-height: 1;
+}
+.progress-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.progress-playtime,
+.progress-sign-in {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 2px solid var(--ink);
+  background: #ffe3a6;
+}
+.progress-playtime strong {
+  font-size: clamp(21px, 5vw, 30px);
+}
+.progress-sign-in {
+  color: var(--ink);
+  background: white;
+  font: inherit;
   font-weight: 700;
+  cursor: pointer;
+}
+.progress-sign-in:hover {
+  background: #e8f0ff;
+}
+.progress-summary .player-level-card {
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  grid-template-columns: 50px minmax(0, 1fr);
+}
+.progress-unlocks h2 {
+  margin: 22px 0 4px;
+  font-size: 18px;
+}
+.progress-unlocks p {
+  margin: 0 0 12px;
+  color: #4c5b67;
+  font-size: 14px;
+}
+.progress-unlocks ol {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.progress-unlocks li {
+  padding: 11px 12px;
+  border: 1px solid #b8bec3;
+  border-left: 4px solid #6b7280;
+  background: white;
+}
+.progress-unlocks li[data-unlocked="true"] {
+  border-left-color: #197344;
+  background: #ecf7ee;
+}
+.progress-unlocks li p {
+  margin: 4px 0 0;
+  line-height: 1.4;
+}
+.progress-milestone {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.progress-milestone span {
+  color: #43515f;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.progress-unlocks progress {
+  display: block;
+  width: 100%;
+  height: 7px;
+  margin-top: 7px;
+  accent-color: #16834e;
+}
+@media (max-width: 700px) {
+  .lobby-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding-inline: 6px;
+  }
+  .lobby-actions > button {
+    min-height: 44px;
+  }
+  .progress-summary {
+    grid-template-columns: 1fr;
+  }
 }

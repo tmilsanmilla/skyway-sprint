@@ -51,7 +51,6 @@ import {
 } from "./progression-rules";
 import {
   EXTRACTION_BOXES,
-  DIRECT_UNLOCK_COSTS,
   directUnlockCost,
   canOpenBox,
   affordableBoxQuantity,
@@ -59,8 +58,8 @@ import {
   type PullProfile,
 } from "./extraction-rules";
 import { ExtractionBoxCards } from "./extraction-box-cards";
-import { PLAYTIME, accountCharacterAvailable, playtimeLabel } from "./account-playtime";
-import { LevelProgress } from "./level-progress";
+import { PLAYTIME, accountCharacterAvailable, mergeSavedPlaytime } from "./account-playtime";
+import { ProgressPanel } from "./progress-panel";
 import { DuelHub, MatchSetupPanel, type SetupView } from "./duel-menus";
 import {
   activeRotatingMode,
@@ -495,7 +494,7 @@ type StoredLoadout = {
 } | null;
 type ExtractionAnimation = "idle" | "shaking" | "opening";
 type PlayScope = "single" | "versus" | "practice";
-type MainView = "endless" | "versus" | "photon" | "modes" | "quests";
+type MainView = "endless" | "versus" | "photon" | "modes" | "quests" | "progress";
 type VersusMode = DuelMode;
 type PlayerProgression = {
   level: number;
@@ -504,6 +503,7 @@ type PlayerProgression = {
   lifetime_xp: number;
   completed_runs: number;
   gameplay_seconds: number;
+  playtime_revision: number;
   ranked_unlocked: boolean;
   ranked_purchased: boolean;
   casual_unlocked?: boolean;
@@ -1348,6 +1348,7 @@ const createEmptyPlayerProgression = (): PlayerProgression => ({
   lifetime_xp: 0,
   completed_runs: 0,
   gameplay_seconds: 0,
+  playtime_revision: 0,
   ranked_unlocked: false,
   ranked_purchased: false,
   progression_version: 0,
@@ -2008,6 +2009,7 @@ function SkywayGame() {
     [email, setEmail] = useState(""),
     [password, setPassword] = useState(""),
     [confirmPassword, setConfirmPassword] = useState(""),
+    [authPanelOpen, setAuthPanelOpen] = useState(false),
     [authMode, setAuthMode] = useState<"signin" | "signup">("signin"),
     [recoveryToken, setRecoveryToken] = useState(""),
     [authBusy, setAuthBusy] = useState(false),
@@ -2104,6 +2106,7 @@ function SkywayGame() {
     const recoveryError = params.get("error")?.trim();
     const pixelError = params.get("pixel_error")?.trim();
     if (pixelError) {
+      setAuthPanelOpen(true);
       setAuthMessage(pixelError);
       window.history.replaceState({}, "", window.location.pathname);
     } else if (params.has("pixel_connected")) {
@@ -2117,6 +2120,7 @@ function SkywayGame() {
       return;
     }
     if (recoveryError) {
+      setAuthPanelOpen(true);
       setAuthMode("signin");
       setAuthMessage(
         "Recovery link is invalid or expired.",
@@ -2241,6 +2245,7 @@ function SkywayGame() {
           Math.floor(Number(payload.completed_runs) || 0),
         ),
         gameplay_seconds: Math.min(PLAYTIME.full, Math.max(0, Math.floor(Number(payload.gameplay_seconds) || 0))),
+        playtime_revision: Math.max(0, Math.floor(Number(payload.playtime_revision) || 0)),
         ranked_unlocked: payload.ranked_unlocked === true,
         ranked_purchased: payload.ranked_purchased === true,
         casual_unlocked: payload.casual_unlocked === true,
@@ -2262,17 +2267,16 @@ function SkywayGame() {
         if (userIdRef.current !== requestUserId) return current;
         const belongsToCurrentAccount =
           progressionOwnerUserIdRef.current === requestUserId;
+        const playtime = mergeSavedPlaytime(belongsToCurrentAccount ? current : null, nextProgression);
         if (
           belongsToCurrentAccount &&
           isOlderProgression(current, nextProgression)
         )
-          return current;
+          return { ...current, ...playtime };
         progressionOwnerUserIdRef.current = requestUserId;
         return {
           ...nextProgression,
-          gameplay_seconds: belongsToCurrentAccount
-            ? Math.max(current.gameplay_seconds, nextProgression.gameplay_seconds)
-            : nextProgression.gameplay_seconds,
+          ...playtime,
           ...mergeModeOwnership(belongsToCurrentAccount ? current : null, payload),
         };
       });
@@ -2293,6 +2297,9 @@ function SkywayGame() {
     },
     [applyProgressionPayload],
   );
+  useEffect(() => {
+    if (mainView === "progress" && !guest) void refreshProgression();
+  }, [mainView, guest, refreshProgression]);
   const startProgressionRun = useCallback(
     async function requestRunStart(): Promise<string | null> {
       const inFlight = progressionStartPromiseRef.current;
@@ -2548,7 +2555,7 @@ function SkywayGame() {
     ? hardcoreDuel
       ? "hardcore"
       : "normal"
-    : mainView === "endless"
+    : mainView === "endless" || mainView === "progress"
       ? endlessMode
       : "normal";
   // Hardcore Duel doubles the final score on the server, after the finisher bonus.
@@ -2695,8 +2702,8 @@ function SkywayGame() {
   const rankedAvailable = !guest && gameplaySeconds >= PLAYTIME.ranked;
   const advancedAvailable = !guest && gameplaySeconds >= PLAYTIME.full;
   const canBrowseCharacter = useCallback(
-    (key: string) => guest || accountCharacterAvailable(key, advancedAvailable),
-    [guest, advancedAvailable],
+    (key: string) => accountCharacterAvailable(key, advancedAvailable),
+    [advancedAvailable],
   );
   const canUseCharacter = useCallback(
     (characterKey?: string | null) =>
@@ -3253,19 +3260,20 @@ function SkywayGame() {
     },
     [],
   );
-  const refreshGuestDeviceAccess = useCallback(async () => {
+  const refreshGuestDeviceAccess = useCallback(async (isCurrent: () => boolean = () => true) => {
     const { data, error } = await checkGuestDeviceAccess(
       getOrCreateDeviceToken(),
     );
-    if (error) {
-      setPlayerAccessError(error.message);
+    if (!isCurrent() || userIdRef.current) return null;
+    if (error || typeof data?.device_banned !== "boolean") {
+      setPlayerAccessError(error?.message || "Access check is temporarily unavailable.");
       setRunning(false);
       audioEngine.stop();
       return null;
     }
     const access = {
       account_banned: false,
-      device_banned: Boolean(data?.device_banned),
+      device_banned: data.device_banned,
       leaderboard_banned: false,
       active_bans: data?.active_bans ?? [],
     } satisfies PlayerAccess;
@@ -3279,6 +3287,20 @@ function SkywayGame() {
       return false;
     }
     return true;
+  }, []);
+  const enterGuestLobby = useCallback(() => {
+    setGuest(true);
+    setUnlocks([]);
+    setSelectedCharacter("runner_ace");
+    setInventoryCharacter({ classKey: "runner", characterKey: "runner_ace" });
+    setPlayerCosmetic("");
+    setObstacleCosmetic("");
+    setEnvironmentCosmetic("");
+    setGems(0);
+    setStardust(0);
+    setHighScore(0);
+    gemsRef.current = 0;
+    highScoreRef.current = 0;
   }, []);
   const showAbilityNotice = useCallback((message: string, durationMs = 950) => {
     setAbilityNotice(message);
@@ -8242,11 +8264,17 @@ function SkywayGame() {
     if (left) setVersusResult("MATCHMAKING CANCELLED");
   };
   const switchMainView = async (nextView: MainView) => {
-    if (!guest && (
+    if (
       ((nextView === "versus" || nextView === "quests") && !socialAvailable) ||
-      ((nextView === "photon" || nextView === "modes") && !advancedAvailable)
-    )) return;
+      ((nextView === "photon" || nextView === "modes") && !advancedAvailable) ||
+      (nextView === "progress" && (running || isVersusRun || activeTrial))
+    ) return;
     if (nextView === mainView && !versusLeaving) return;
+    if (nextView === "progress" || (mainView === "progress" && nextView === "endless")) {
+      if (nextView === "progress") cancelPendingProgressionStart();
+      setMainView(nextView);
+      return;
+    }
     setPauseMenuOpen(false);
     setCharacterSelectionEndsAt(null);
     if (
@@ -8438,7 +8466,12 @@ function SkywayGame() {
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (mainView === "photon" || mainView === "quests" || overhaulRef.current?.phase || matchSetup || activeTrial || trialRequest) return;
+      if (
+        !authReady || authPanelOpen || recoveryToken || playerAccessChecking ||
+        !playerAccess || playerAccessError || playerAccess.account_banned || playerAccess.device_banned ||
+        mainView === "progress" || mainView === "photon" || mainView === "quests" ||
+        overhaulRef.current?.phase || matchSetup || activeTrial || trialRequest
+      ) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable="true"]'))
         return;
@@ -8561,6 +8594,12 @@ function SkywayGame() {
     };
   }, [
     adminOpen,
+    authReady,
+    authPanelOpen,
+    recoveryToken,
+    playerAccess,
+    playerAccessChecking,
+    playerAccessError,
     activeCharacter,
     activeMapId,
     changeTerminalFacing,
@@ -11878,6 +11917,8 @@ function SkywayGame() {
       }
       setUserEmail(user?.email ?? null);
       if (user) {
+        setGuest(false);
+        setAuthPanelOpen(false);
         const sessionUserId = user.id;
         let sessionVerificationError = await verifyCurrentNeonSession();
         for(let attempt=0;attempt<2&&sessionVerificationError;attempt++){
@@ -12211,18 +12252,35 @@ function SkywayGame() {
     usernameRequired,
   ]);
   useEffect(() => {
+    if (!authReady || userEmail || guest || authPanelOpen || recoveryToken) return;
+    let current = true;
+    void refreshGuestDeviceAccess(() => current).then((allowed) => {
+      if (!current || userIdRef.current) return;
+      if (allowed === true) enterGuestLobby();
+      if (allowed === null) {
+        setAuthMessage("Could not verify this browser profile. Try again.");
+        setAuthPanelOpen(true);
+      }
+    });
+    return () => { current = false; };
+  }, [authReady, userEmail, guest, authPanelOpen, recoveryToken, refreshGuestDeviceAccess, enterGuestLobby]);
+  useEffect(() => {
     if (!userEmail && !guest) return;
     const verify = () => {
       if (userEmail) void refreshPlayerAccess();
       else void refreshGuestDeviceAccess();
     };
     const interval = window.setInterval(verify, 30_000);
-    window.addEventListener("focus", verify);
+    const onFocus = () => {
+      verify();
+      if (userEmail) void refreshProgression();
+    };
+    window.addEventListener("focus", onFocus);
     return () => {
       window.clearInterval(interval);
-      window.removeEventListener("focus", verify);
+      window.removeEventListener("focus", onFocus);
     };
-  }, [guest, refreshGuestDeviceAccess, refreshPlayerAccess, userEmail]);
+  }, [guest, refreshGuestDeviceAccess, refreshPlayerAccess, refreshProgression, userEmail]);
   const submitAuth = async (e: FormEvent) => {
     e.preventDefault();
     setAuthBusy(true);
@@ -12445,24 +12503,11 @@ function SkywayGame() {
       return;
     }
     setAuthMessage("");
+    setAuthPanelOpen(false);
+    if (guest || userIdRef.current) return;
     void audioEngine.start(soundtrack);
     void audioEngine.playSfx("click");
-    setGuest(true);
-    setUnlocks([]);
-    setSelectedCharacter("runner_ace");
-
-    setInventoryCharacter({
-      classKey: "runner",
-      characterKey: "runner_ace",
-    });
-    setPlayerCosmetic("");
-    setObstacleCosmetic("");
-    setEnvironmentCosmetic("");
-    setGems(0);
-    setStardust(0);
-    setHighScore(0);
-    gemsRef.current = 0;
-    highScoreRef.current = 0;
+    enterGuestLobby();
   };
   const submitReport = async (e: FormEvent) => {
     e.preventDefault();
@@ -12572,6 +12617,7 @@ function SkywayGame() {
       setNewPassword("");
       setConfirmPassword("");
       window.history.replaceState({}, "", window.location.pathname);
+      setAuthPanelOpen(true);
       setAuthMessage("Password reset.");
     }
     setAuthBusy(false);
@@ -12884,7 +12930,9 @@ function SkywayGame() {
     }
     if (mode === "hardcore" && characterKey !== "runner_ace") {
       setInventoryStatus(
-        "Hardcore always uses Ace. Switch to Normal to equip another character.",
+        hardcoreDuel
+          ? "Hardcore Duel uses Ace."
+          : "Impossible uses Ace. Choose Normal or Hardcore to equip another character.",
       );
       return;
     }
@@ -13949,6 +13997,7 @@ function SkywayGame() {
             onClick={() => {
               if (userEmail) void signOut();
               else {
+                setAuthPanelOpen(true);
                 setPlayerAccess(null);
                 setPlayerAccessError("");
                 setAuthMessage("");
@@ -13961,7 +14010,16 @@ function SkywayGame() {
       </main>
     );
   }
-  if (recoveryToken || (!userEmail && !guest))
+  if (!recoveryToken && !userEmail && !guest && !authPanelOpen)
+    return (
+      <main className="auth-shell">
+        <section className="auth-card loading">
+          <p>Checking this browser profile…</p>
+          <button onClick={() => setAuthPanelOpen(true)}>SIGN IN</button>
+        </section>
+      </main>
+    );
+  if (recoveryToken || (!userEmail && authPanelOpen))
     return (
       <main className="auth-shell">
         <section className="auth-card">
@@ -14157,12 +14215,10 @@ function SkywayGame() {
               <div className="guest-divider">
                 <span>OR</span>
               </div>
-              <button className="guest-button" onClick={playGuest}>
-                PLAY AS GUEST
+              <button className="guest-button" disabled={authBusy} onClick={playGuest}>
+                {guest ? "BACK TO LOBBY" : "PLAY AS GUEST"}
               </button>
-              <small className="guest-note">
-                Guest gems disappear after every run.
-              </small>
+              {!guest && <small className="guest-note">Guest gems disappear after every run.</small>}
             </>
           )}
         </section>
@@ -14176,38 +14232,14 @@ function SkywayGame() {
   const katanaActive = renderedKatanaState.activeUntilMs > Date.now();
   const waitingForVersusResult =
     isOnlineVersus && versusSelfEliminated && versusPhase !== "finished";
-  const showPlayerLevel =
-    !guest &&
-    mainView === "endless" &&
-    playScope === "single" &&
-    !running &&
-    !over &&
-    !settingsOpen &&
-    !shopOpen &&
-    !inventoryOpen &&
-    !leaderboardOpen &&
-    !updateLogOpen &&
-    !adminOpen &&
-    !usernameRequired;
   return (
     <main
       className={`game-shell mode-${mode} ${flash}${adminTestModeActive || runIsTestMode ? " admin-test-mode" : ""}`}
     >
       {phoenixClip&&running?<div className="phoenix-song-panel"><OverhaulSongPlayer clip={PHOENIX_CLIP} volume={musicVolume} onComplete={()=>{setPhoenixClip(false);if(state.current.running)void audioEngine.start(soundtrack);}}/><button onClick={()=>{setPhoenixClip(false);if(state.current.running)void audioEngine.start(soundtrack);}}>RETURN TO GAME MUSIC</button></div>:null}
       {overhaulChallenge?<OverhaulChallengePanel key={`${overhaulChallenge.runtime.originalKey}:${overhaulChallenge.id}`} kind={overhaulChallenge.kind} blocked={!!overhaulChallenge.runtime.interference} data={overhaulChallenge.data} choices={overhaulChallenge.runtime.choiceCharacters(overhaulChallenge.kind)} online={overhaulChallenge.runtime.online} onResolve={(kind,value)=>resolveOverhaulChallenge(overhaulChallenge.runtime,kind,value,overhaulChallenge.id)}/>:null}
-      <div
-        className={`game-layout view-${mainView}${showPlayerLevel ? " has-player-level" : ""}`}
-      >
-        {showPlayerLevel && (
-          <div className="report-utility-bar">
-            <LevelProgress
-              level={playerProgression.level}
-              xp={playerProgression.xp}
-              required={playerProgression.xp_required}
-            />
-          </div>
-        )}
-        <section className={`mode-actions${!guest && !socialAvailable ? " endless-only" : ""}`} aria-label="Game modes">
+      <div className={`game-layout view-${mainView}`}>
+        <section className={`mode-actions${!socialAvailable ? " endless-only" : ""}`} aria-label="Game modes">
           <button
             id="mode-endless-button"
             className={`mode-endless${mainView === "endless" ? " active" : ""}`}
@@ -14235,7 +14267,7 @@ function SkywayGame() {
               </small>
             </span>
           </button>
-          {(guest || socialAvailable) && <button
+          {socialAvailable && <button
             id="mode-versus-button"
             className={`mode-versus${mainView === "versus" ? " active" : ""}`}
             aria-pressed={mainView === "versus"}
@@ -14249,7 +14281,7 @@ function SkywayGame() {
               <small>REALTIME · OUTLAST A RIVAL</small>
             </span>
           </button>}
-          {(guest || advancedAvailable) && <button
+          {advancedAvailable && <button
             className={`mode-photon${mainView === "photon" ? " active" : ""}`}
             aria-pressed={mainView === "photon"}
             disabled={versusLeaving}
@@ -14261,7 +14293,7 @@ function SkywayGame() {
               <small>LASERDROME · REFLECT & SURVIVE</small>
             </span>
           </button>}
-          {(guest || advancedAvailable) && <button
+          {advancedAvailable && <button
             className={mainView === "modes" ? "active" : ""}
             aria-pressed={mainView === "modes"}
             disabled={versusLeaving}
@@ -14275,15 +14307,20 @@ function SkywayGame() {
           </button>}
           {socialAvailable && <button className={mainView === "quests" ? "active" : ""} aria-pressed={mainView === "quests"} disabled={versusLeaving} onClick={()=>void switchMainView("quests")}><span>✓</span><span><b>QUESTS</b><small>CHARACTER MASTERY & TRIALS</small></span></button>}
         </section>
-        {showPlayerLevel && !advancedAvailable && (
-          <p className="playtime-unlock-status">
-            {playtimeLabel(gameplaySeconds)} played · {gameplaySeconds < PLAYTIME.social
-              ? "1v1 and Quests at 1h 30m"
-              : gameplaySeconds < PLAYTIME.ranked ? "Ranked at 3h" : "Photon Fury, Game Modes and the full roster at 6h"}
-          </p>
-        )}
-        {mainView === "endless" && (
-          <nav className="game-actions" aria-label="Player menus">
+        {(mainView === "endless" || mainView === "progress") && (
+          <nav className="game-actions lobby-actions" aria-label="Player menus">
+            <button
+              id="unlocks-tab"
+              className="action-progress"
+              type="button"
+              aria-pressed={mainView === "progress"}
+              aria-controls={mainView === "progress" ? "unlocks-panel" : undefined}
+              disabled={running || isVersusRun || !!activeTrial || versusLeaving}
+              onClick={() => void switchMainView("progress")}
+            >
+              <span aria-hidden="true">↗</span>
+              <b>UNLOCKS</b>
+            </button>
             <button
               className="action-leaderboard"
               disabled={isVersusRun}
@@ -14353,18 +14390,23 @@ function SkywayGame() {
               <span aria-hidden="true">▤</span>
               <b>UPDATES</b>
             </button>
-            {!guest && !isVersusRun && (
+            {!isVersusRun && (
               <button
                 className="action-settings"
+                disabled={guest && running}
                 onClick={() => {
+                  if (guest) {
+                    setAuthPanelOpen(true);
+                    return;
+                  }
                   cancelPendingProgressionStart();
                   setSettingsOpen(true);
                   setPauseMenuOpen(false);
                   setPaused(true);
                 }}
               >
-                <span>⚙</span>
-                <b>SETTINGS</b>
+                <span aria-hidden="true">⚙</span>
+                <b>{guest ? "SIGN IN" : "SETTINGS"}</b>
               </button>
             )}
             {isAdmin && !guest && !isVersusRun && (
@@ -14375,7 +14417,16 @@ function SkywayGame() {
             )}
           </nav>
         )}
-        {activeTrial ? <MasteryTrialGame character={activeTrial} replay={masteries.trialReplay} onEvent={recordMastery} onFinish={masteries.finish} serverFailed={masteries.trialFailed} onExit={()=>void endMasterySession().then(ok=>{if(ok){setActiveTrial(null);setMainView("quests");}})} /> : mainView === "quests" ? <QuestHub state={masteries.account} owned={ownedCharacterKeys} busy={masteries.busy||running||isVersusRun||!!activeTrial} syncStatus={masteries.syncStatus} error={masteries.error} onPurchase={key=>void masteries.purchase(key)} onTrial={key=>setTrialRequest(key)} onToggle={(key,on)=>void masteries.toggle(key,"mastery",on)} onRetry={()=>void masteries.flush()}/> : mainView === "photon" ? (
+        {mainView === "progress" ? (
+          <ProgressPanel
+            savedSeconds={gameplaySeconds}
+            level={playerProgression.level}
+            xp={playerProgression.xp}
+            requiredXp={playerProgression.xp_required}
+            guest={guest}
+            onSignIn={() => setAuthPanelOpen(true)}
+          />
+        ) : activeTrial ? <MasteryTrialGame character={activeTrial} replay={masteries.trialReplay} onEvent={recordMastery} onFinish={masteries.finish} serverFailed={masteries.trialFailed} onExit={()=>void endMasterySession().then(ok=>{if(ok){setActiveTrial(null);setMainView("quests");}})} /> : mainView === "quests" ? <QuestHub state={masteries.account} owned={ownedCharacterKeys} busy={masteries.busy||running||isVersusRun||!!activeTrial} syncStatus={masteries.syncStatus} error={masteries.error} onPurchase={key=>void masteries.purchase(key)} onTrial={key=>setTrialRequest(key)} onToggle={(key,on)=>void masteries.toggle(key,"mastery",on)} onRetry={()=>void masteries.flush()}/> : mainView === "photon" ? (
           <PhotonFury
             stardust={stardust}
             key={userIdRef.current ?? "guest"}
@@ -16459,6 +16510,7 @@ function SkywayGame() {
                         <div className="mode-select">
                           <button
                             className={mode === "normal" ? "selected" : ""}
+                            aria-pressed={mode === "normal"}
                             onClick={() => setEndlessMode("normal")}
                           >
                             <b>NORMAL</b>
@@ -16467,18 +16519,20 @@ function SkywayGame() {
                               rules apply
                             </small>
                           </button>
-                          {!guest && <button
+                          <button
                             className={mode === "hard" ? "selected" : ""}
+                            aria-pressed={mode === "hard"}
                             onClick={() => setEndlessMode("hard")}
                           >
-                            <b>HARD</b>
+                            <b>HARDCORE</b>
                             <small>3 glass hearts · no healing · 1.5× score</small>
-                          </button>}
+                          </button>
                           <button
                             className={mode === "hardcore" ? "selected" : ""}
+                            aria-pressed={mode === "hardcore"}
                             onClick={() => setEndlessMode("hardcore")}
                           >
-                            <b>HARDCORE</b>
+                            <b>IMPOSSIBLE</b>
                             <small>
                               Ace only · 1 HP · no healing · 2× score before
                               Ace’s score bonus
@@ -17234,26 +17288,6 @@ function SkywayGame() {
                       </div>
                       <strong>✧ {stardust} STARDUST</strong>
                     </header>
-                    <div
-                      className="direct-unlock-prices"
-                      aria-label="Direct unlock prices"
-                    >
-                      {(
-                        Object.keys(
-                          DIRECT_UNLOCK_COSTS,
-                        ) as (keyof typeof DIRECT_UNLOCK_COSTS)[]
-                      ).map((rarity) => (
-                        <span key={rarity} className={rarity}>
-                          <b>{rarity}</b>
-                          <small>
-                            COSMETIC ✧ {DIRECT_UNLOCK_COSTS[rarity].cosmetic}
-                          </small>
-                          <small>
-                            CHARACTER ✧ {DIRECT_UNLOCK_COSTS[rarity].character}
-                          </small>
-                        </span>
-                      ))}
-                    </div>
                     <p className="direct-unlock-note">
                       Stardust unlocks exact Skyway items of any rarity. Direct unlocks never cost Gems.
                     </p>
@@ -17275,7 +17309,7 @@ function SkywayGame() {
                                   item.display_name ?? item.item_key
                                 ).toUpperCase()}{" "}
                                 · {item.item_type.toUpperCase()} ·{" "}
-                                {item.rarity.toUpperCase()} · ✧{" "}
+                                {item.item_type === "character" ? `${item.rarity.toUpperCase()} · ` : ""}✧{" "}
                                 {directUnlockCost(item.rarity, item.item_type)}
                               </option>
                             ))}
@@ -17377,10 +17411,7 @@ function SkywayGame() {
                             <span className="cosmetic-swatch">◆</span>
                             <b>{item.item_key.replaceAll("_", " ")}</b>
                             <small>
-                              {item.rarity}
-                              {obstacleCosmetic === item.item_key
-                                ? " · EQUIPPED"
-                                : ""}
+                              {obstacleCosmetic === item.item_key ? "EQUIPPED" : "OWNED"}
                             </small>
                           </button>
                         ))
@@ -17430,10 +17461,7 @@ function SkywayGame() {
                             <span className="cosmetic-swatch">▰</span>
                             <b>{item.item_key.replaceAll("_", " ")}</b>
                             <small>
-                              {item.rarity}
-                              {environmentCosmetic === item.item_key
-                                ? " · EQUIPPED"
-                                : ""}
+                              {environmentCosmetic === item.item_key ? "EQUIPPED" : "OWNED"}
                             </small>
                           </button>
                         ))
@@ -17658,7 +17686,7 @@ function SkywayGame() {
                                 {ownedPlayerCosmetics.length === 0 ? (
                                   <div className="inventory-empty">
                                     {guest
-                                      ? "Guest loadouts include all four starter characters. Sign in to build a permanent cosmetic collection."
+                                      ? "Guest loadouts include the starter characters. Sign in to build a permanent cosmetic collection."
                                       : "No character cosmetics collected yet. Open a box in the Shop."}
                                   </div>
                                 ) : (
@@ -17672,15 +17700,12 @@ function SkywayGame() {
                                       }`}
                                       onClick={() => void equipCosmetic(item)}
                                     >
-                                      <span className="cosmetic-swatch">✦</span>
+                                      <span className={`cosmetic-swatch inventory-skin-swatch player-${item.item_key}`} aria-hidden="true">✦</span>
                                       <b>
                                         {item.item_key.replaceAll("_", " ")}
                                       </b>
                                       <small>
-                                        {item.rarity}
-                                        {playerCosmetic === item.item_key
-                                          ? " · EQUIPPED"
-                                          : ""}
+                                        {playerCosmetic === item.item_key ? "EQUIPPED" : "OWNED"}
                                       </small>
                                     </button>
                                   ))
@@ -18045,6 +18070,7 @@ function SkywayGame() {
                   supabase={supabase}
                   isMainAdmin={adminRole === "main"}
                   isActive={adminOpen && adminTab === "players"}
+                  onPlaytimeChanged={(userId) => void refreshProgression(userId)}
                 />
               </div>
             </section>

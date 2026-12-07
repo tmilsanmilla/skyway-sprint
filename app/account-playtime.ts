@@ -25,3 +25,17 @@ export function playtimeLabel(seconds: number) {
   const minutes = wholeMinutes % 60;
   return hours ? `${hours}h ${minutes}m` : `${minutes}m`;
 }
+
+type SavedPlaytime = { gameplay_seconds: number; playtime_revision: number };
+
+export function mergeSavedPlaytime(current: SavedPlaytime | null, next: SavedPlaytime): SavedPlaytime {
+  if (current && current.playtime_revision > next.playtime_revision) {
+    return { gameplay_seconds: current.gameplay_seconds, playtime_revision: current.playtime_revision };
+  }
+  return {
+    gameplay_seconds: current?.playtime_revision === next.playtime_revision
+      ? Math.max(current.gameplay_seconds, next.gameplay_seconds)
+      : next.gameplay_seconds,
+    playtime_revision: next.playtime_revision,
+  };
+}
