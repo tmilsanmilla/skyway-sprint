@@ -1,5 +1,4 @@
 /* Track and Field: map defaults remain map-specific; Azure is an owned look. */
-.mode-select{grid-template-columns:repeat(2,minmax(0,1fr));margin:0 auto 20px;justify-self:center;align-self:center;max-width:600px}
 .playfield.map-classic{--map-road:#626667;--map-road-alt:#6b7070;--map-edge:#d4d2bf;--map-lane:#f3edce;--map-sky-top:#92c979;--map-sky-bottom:#d7e5ac;--map-scenery:#4c8544}
 /* Classic is an asphalt road in solo and queued runs, including equipped scenery. */
 .playfield.map-classic>.road{background:repeating-linear-gradient(0deg,#626667 0 48px,#6b7070 48px 96px)}
@@ -28,7 +27,7 @@
 .photon-skin-variant-two .body{border-inline:3px solid var(--photon-skin-color);filter:brightness(1.15)}
 .photon-skin-mantle{position:absolute;inset:36% -20% 5%;z-index:-1;clip-path:polygon(20% 0,80% 0,100% 100%,50% 80%,0 100%);background:var(--photon-skin-color);opacity:.65}
 .photon-skin-satellite{position:absolute;top:-15%;right:-25%;width:8px;height:8px;border:2px solid var(--photon-skin-color);transform:rotate(45deg);box-shadow:0 0 9px var(--photon-skin-color)}
-@media(max-width:700px){.mode-select{grid-template-columns:repeat(2,minmax(0,1fr));width:100%;margin-inline:auto}.inventory-roster{padding:10px}.inventory-rarity-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.inventory-rarity-row>button{grid-template-columns:44px 1fr;min-height:86px;padding:7px}.inventory-rarity-row .character-portrait{width:38px;height:46px;transform:scale(.85);transform-origin:left center}.inventory-character-name b{font-size:10px}}
+@media(max-width:700px){.inventory-roster{padding:10px}.inventory-rarity-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.inventory-rarity-row>button{grid-template-columns:44px 1fr;min-height:86px;padding:7px}.inventory-rarity-row .character-portrait{width:38px;height:46px;transform:scale(.85);transform-origin:left center}.inventory-character-name b{font-size:10px}}
 
 /* Shared colors for equipped looks on the current SVG runners and their swatches. */
 :is(.overhaul-art-body, .inventory-skin-swatch).player-red_runner { --runner-skin-dark: #ab2926; --runner-skin-light: #ff8f7f; }
@@ -71,7 +70,4 @@
   font-size: 1.3rem;
   color: #ffcf63;
   text-shadow: 1px 1px #742866;
-}
-@media(max-width:520px) {
-  .mode-select { grid-template-columns: minmax(0, 1fr); }
 }

@@ -2330,10 +2330,10 @@ footer p small {
 }
 .mode-select {
   display: grid;
-  grid-template-columns: repeat(3, minmax(145px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   width: min(680px, 100%);
-  margin: -10px 0 20px;
+  margin: 0 auto 20px;
 }
 .overlay .mode-select button {
   padding: 12px 10px;
@@ -2372,12 +2372,15 @@ footer p small {
 }
 @media (max-width: 700px) {
   .mode-select {
-    grid-template-columns: 1fr;
     gap: 6px;
     margin-bottom: 12px;
   }
   .overlay .mode-select button {
-    padding: 8px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 8px 2px;
+    font-size: clamp(11px, 3.4vw, 16px);
+    letter-spacing: 0;
   }
   .mode-select small {
     display: none;
