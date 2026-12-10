@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://skyway-sprint.vercel.app/api/guest/access; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>Skyway Sprint · Classic practice</title>
+  <link rel="stylesheet" href="./practice.css">
+  <script src="./practice.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><h1>Skyway Sprint</h1></header>
+    <section class="game" aria-label="Classic Endless practice">
+      <div class="scoreboard">
+        <div><small>Score</small><strong id="score">0</strong></div>
+        <div><small>Wave</small><strong id="wave">1</strong></div>
+        <div><small>Gems</small><strong id="gems">0</strong></div>
+        <div><small>HP</small><strong id="hp">1</strong></div>
+        <button id="pause" type="button" disabled>Pause</button>
+      </div>
+      <div class="playfield map-classic">
+        <div class="road" id="road" aria-label="Five-lane Classic road">
+          <div class="dividers" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <div id="items" aria-hidden="true"></div>
+          <div id="runner" class="runner character-runner_ace" aria-label="Ace, lane 3" data-lane="2">
+            <div class="head"></div><div class="body"></div>
+            <i class="arm a1"></i><i class="arm a2"></i><i class="leg g1"></i><i class="leg g2"></i>
+          </div>
+        </div>
+        <div id="overlay"><div class="panel">
+          <p class="course">Classic · Impossible</p>
+          <h2 id="message" aria-live="polite">Skyway Sprint</h2>
+          <p id="detail">Play on the original site for saved runs.</p>
+          <button id="verify-device" type="button" hidden>Check device</button>
+          <button id="action" type="button" hidden>Start run</button>
+          <a id="original" href="https://skyway-sprint.vercel.app/" target="_blank" rel="noopener noreferrer">Open original Skyway</a>
+        </div></div>
+      </div>
+      <footer><span>← → or A D · Swipe or tap a lane</span><span>Guest practice</span></footer>
+    </section>
+  </main>
+  <!--SPRITE_TEMPLATES-->
+</body>
+</html>
