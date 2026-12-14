@@ -152,7 +152,7 @@ export const ITEM_GUIDES: Readonly<Record<GameplayItemId, GuideEntry>> = {
   gem: {
     name: "Gem",
     description:
-      "Spend Gems in the Shop. A hitless streak raises each pickup from 1 to 5, holds at 5 for five more Gems, then reaches 6 and caps at 7 until you take damage.",
+      "Spend Gems in the Shop. Your streak carries across waves until you take damage. In Endless, the reward climbs from 1 to 5, holds at 5 for five more Gems, then grows by 1 per Gem without a cap. In duels, the streak powers character abilities and each pickup has a base reward of 1 Gem.",
   },
   coin: {
     name: "Attack Coin",

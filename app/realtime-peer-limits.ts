@@ -9,6 +9,9 @@ export const REALTIME_DOMAINS = [
 export type RealtimeDomain = (typeof REALTIME_DOMAINS)[number];
 
 export const PEER_INVALIDATION_INTERVAL_MS = 250;
+// Leave slack for packets bunched by a handoff. Even a steady stream of
+// score, ability and pickup mutations must fit the receiving peer's quota.
+export const OUTGOING_INVALIDATION_INTERVAL_MS = 350;
 export const PEER_CONTROL_RATE_WINDOW_MS = 10_000;
 export const PEER_CONTROL_RATE_LIMIT = 40;
 export const PEER_CONTROL_MAX_SEQUENCE_GAP = 4_096;
@@ -48,10 +51,11 @@ export const normalizePeerInvalidationDomains = (
 export const resolvePeerInvalidationDelayMs = (
   lastDeliveredAtMs: number,
   nowMs: number,
+  intervalMs = PEER_INVALIDATION_INTERVAL_MS,
 ) =>
   Math.max(
     0,
-    Math.max(0, lastDeliveredAtMs) + PEER_INVALIDATION_INTERVAL_MS - nowMs,
+    Math.max(0, lastDeliveredAtMs) + intervalMs - nowMs,
   );
 
 type TimerHandle = ReturnType<typeof globalThis.setTimeout>;
@@ -71,6 +75,7 @@ export class PeerInvalidationDispatcher {
   private readonly now: () => number;
   private readonly schedule: ScheduleTimer;
   private readonly cancel: CancelTimer;
+  private readonly intervalMs: number;
   private timer: TimerHandle | null = null;
   private inFlight = false;
   private closed = false;
@@ -82,11 +87,13 @@ export class PeerInvalidationDispatcher {
     schedule: ScheduleTimer = (callback, delayMs) =>
       globalThis.setTimeout(callback, delayMs),
     cancel: CancelTimer = (timer) => globalThis.clearTimeout(timer),
+    intervalMs = PEER_INVALIDATION_INTERVAL_MS,
   ) {
     this.deliver = deliver;
     this.now = now;
     this.schedule = schedule;
     this.cancel = cancel;
+    this.intervalMs = intervalMs;
   }
 
   enqueue(domains: RealtimeDomain[]) {
@@ -111,10 +118,11 @@ export class PeerInvalidationDispatcher {
     )
       return;
     const delay = Math.min(
-      PEER_INVALIDATION_INTERVAL_MS,
+      this.intervalMs,
       resolvePeerInvalidationDelayMs(
         this.lastDeliveredAtMs,
         this.now(),
+        this.intervalMs,
       ),
     );
     this.timer = this.schedule(() => {
@@ -281,10 +289,14 @@ export const sanitizePeerIceCandidate = (
   return candidate;
 };
 
+// A newer tab owns the slot after 4001. Never fight it, retry a rejected
+// protocol, or reconnect a player who explicitly left.
+export const isPeerSignalingTerminalClose = (code: number) =>
+  [1000, 1008, 4001, 4002, 4003, 4008].includes(code);
+
 export const resolvePeerSignalingReconnect = ({
   closeCode,
   opened,
-  peerConnected,
   attempt,
 }: {
   closeCode: number;
@@ -294,7 +306,9 @@ export const resolvePeerSignalingReconnect = ({
 }): { attempt: number; delayMs: number } | null => {
   if (closeCode === PEER_SIGNALING_SESSION_EXPIRED_CLOSE_CODE)
     return { attempt: 0, delayMs: 0 };
-  if (peerConnected) return null;
+  // WebRTC can stay "connected" well after the signaling socket is lost.
+  // The socket is still needed when either participant renegotiates.
+  if (isPeerSignalingTerminalClose(closeCode)) return null;
   const nextAttempt = opened ? 0 : attempt + 1;
   if (nextAttempt > PEER_SIGNALING_MAX_RECONNECT_ATTEMPT) return null;
   return {

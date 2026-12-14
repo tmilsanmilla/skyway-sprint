@@ -81,6 +81,10 @@ import {
   shouldBlockNonVersusStart,
   shouldNotifyServerBeforeVersusExit,
   reconcileVersusProgress,
+  reconcileScoreDeliveries,
+  readMatchScore,
+  updateRunScore,
+  versusHydrationPlan,
 } from "./versus-session-rules";
 import { CloudflareVersusRealtime, realtimeMode } from "./cloudflare-realtime";
 import {
@@ -95,7 +99,7 @@ import {
   continueWithPixelPulse,
   isPixelPulseAvailable,
   isPixelPulseReturnAvailable,
-  getDataAccessToken,
+  getRealtimeAccessToken,
   isNeonDataEnabled,
   revokeDataSessionForSignOut,
   setDataSession,
@@ -208,6 +212,7 @@ import {
   MAP_IDS,
   VOLCANO_RULES,
   activatePitchKatana,
+  confirmPitchKatana,
   applyMapHealthModifiers,
   chooseNaturalObstacle,
   createFactoryConveyorState,
@@ -1463,7 +1468,7 @@ function SkywayGame() {
   const [terminalSwordVersion, setTerminalSwordVersion] = useState(0);
   const [lane, setLane] = useState(2),
     [items, setItems] = useState<Item[]>([]),
-    [score, setScore] = useState(0),
+    [score, setRenderedScore] = useState(0),
     [waveProgress, setWaveProgress] = useState(0),
     [gems, setGems] = useState(0),
     [highScore, setHighScore] = useState(0),
@@ -1720,7 +1725,6 @@ function SkywayGame() {
     flareLaneRef = useRef<number | null>(null),
     flareActiveUntilRef = useRef(0),
     flareCooldownUntilRef = useRef(0),
-    flareBurnCountRef = useRef(0),
     vialAllegianceUntilRef = useRef(0),
     vialUsedRef = useRef(false),
     vialCooldownUntilRef = useRef(0),
@@ -1813,7 +1817,7 @@ function SkywayGame() {
     versusFinishedRef = useRef(false),
     versusSelfEliminatedRef = useRef(false),
     pitchKatanaRef = useRef<PitchKatanaState>(createPitchKatanaState()),
-    pitchKatanaArmingRef = useRef(false),
+    pitchKatanaArmingRef = useRef<symbol | null>(null),
     pendingKatanaReflectionIdsRef = useRef<Set<number>>(new Set()),
     pitchKatanaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null),
     volcanoStationaryMsRef = useRef(0),
@@ -1829,6 +1833,7 @@ function SkywayGame() {
     versusHydrationIntentRef = useRef(0),
     versusSnapshotRefreshRef = useRef<VersusSnapshotRefresh | null>(null),
     versusRunHydratedRef = useRef(false),
+    hydratedMatchStatusRef = useRef<string | null>(null),
     hydrateVersusStateRef = useRef<
       ((matchId: string, preserveRunState?: boolean) => Promise<boolean>) | null
     >(null),
@@ -1897,7 +1902,10 @@ function SkywayGame() {
   itemsSnapshotRef.current = items;
   deferredAttackGroupsRef.current = deferredAttackGroups;
   gemsRef.current = gems;
-  scoreRef.current = score;
+  const setScore = useCallback((update: number | ((value: number) => number)) => {
+    scoreRef.current = updateRunScore(scoreRef.current, update);
+    setRenderedScore(scoreRef.current);
+  }, []);
   waveRef.current = wave;
   waveProgressRef.current = waveProgress;
   highScoreRef.current = highScore;
@@ -2446,6 +2454,8 @@ function SkywayGame() {
     return queued;
   }, []);
   const invalidateMapRefreshRequests = useCallback(() => {
+    pitchKatanaArmingRef.current = null;
+    pendingKatanaReflectionIdsRef.current.clear();
     pumpkinPendingRef.current.clear();
     pumpkinOutcomesRef.current.clear();
     pumpkinServerWaveRef.current = 0;
@@ -2474,7 +2484,6 @@ function SkywayGame() {
     processedPickupIdsRef.current.clear();
     pendingVersusCoinPickupIdsRef.current.clear();
     versusCoinSyncBusyRef.current = false;
-    pendingKatanaReflectionIdsRef.current.clear();
     versusPickupNonceRef.current = createVersusPickupNonce();
     versusStateSyncQueueRef.current = Promise.resolve();
     versusScoreSyncPendingRef.current = false;
@@ -2482,6 +2491,11 @@ function SkywayGame() {
     versusStateSyncIntentRef.current += 1;
     versusHydrationIntentRef.current += 1;
     versusRunHydratedRef.current = false;
+    hydratedMatchStatusRef.current = null;
+    overhaulNetworkQueueRef.current = Promise.resolve(true);
+    overhaulClockRef.current = null;
+    overhaulDeliveriesRef.current = [];
+    overhaulNextWaveRef.current = null;
     heatfeastConsumeBusyRef.current = false;
     cometRemovalReceiptsRef.current = [];
     cometRemovalBusyRef.current = false;
@@ -3357,10 +3371,16 @@ function SkywayGame() {
     (contextId: string, pickupId: number, requestUserId: string,guardBlue=false) => {
       const requestStreakGeneration = gemStreakGenerationRef.current;
       const pickupWave = waveRef.current;
+      const stillCurrent = () =>
+        userIdRef.current === requestUserId &&
+        (!isOnlineVersus || versusMatchRef.current === contextId);
       const claim = async () => {
         await overhaulNetworkQueueRef.current;
-        if (userIdRef.current !== requestUserId) return;
-        if (progressionRunIdRef.current === contextId) {
+        // A match has its own serialized sync_1v1_progression heartbeat.
+        // Calling the Endless heartbeat with a match ID rejects the pickup.
+        if (isOnlineVersus) await progressionHeartbeatQueueRef.current;
+        if (!stillCurrent()) return;
+        if (!isOnlineVersus && progressionRunIdRef.current === contextId) {
           const { error } = await supabase.rpc("sync_progression_run", {
             p_run_id: contextId,
             p_wave: pickupWave,
@@ -3369,6 +3389,7 @@ function SkywayGame() {
           if (error || userIdRef.current !== requestUserId) return;
         }
         if (
+          !isOnlineVersus &&
           gemStreakResetPendingRef.current &&
           progressionRunIdRef.current === contextId
         ) {
@@ -3400,7 +3421,7 @@ function SkywayGame() {
           p_context_id: contextId,
           p_pickup_id: String(pickupId),
         });
-        if (userIdRef.current !== requestUserId) return;
+        if (!stillCurrent()) return;
         if (error) {
           console.error("Could not save gem:", error.message);
           const { data: stats } = await supabase
@@ -3408,7 +3429,7 @@ function SkywayGame() {
             .select("total_gems")
             .eq("user_id", requestUserId)
             .maybeSingle();
-          if (userIdRef.current !== requestUserId) return;
+          if (!stillCurrent()) return;
           const savedGems = Number(stats?.total_gems);
           if (!Number.isFinite(savedGems)) return;
           gemsRef.current = Math.max(0, savedGems);
@@ -3423,8 +3444,9 @@ function SkywayGame() {
         if(data?.is_new===true)recordMastery({type:"gem"});
         const awarded = Number(data?.gems_awarded);
         const authoritativeStreak = Number(data?.streak);
+        // Duel receipts describe the single base Gem, not the ability chain.
         const streakResponseIsCurrent =
-          gemStreakGenerationRef.current === requestStreakGeneration;
+          !isOnlineVersus && gemStreakGenerationRef.current === requestStreakGeneration;
         if (Number.isFinite(authoritativeStreak) && streakResponseIsCurrent)
           gemStreakRef.current = Math.max(
             gemStreakRef.current,
@@ -3437,23 +3459,23 @@ function SkywayGame() {
       const queued = gemClaimQueueRef.current.then(claim, claim);
       gemClaimQueueRef.current = queued.catch(() => undefined);
     },
-    [applyProgressionPayload, showAbilityNotice,recordMastery],
+    [applyProgressionPayload, showAbilityNotice,recordMastery,isOnlineVersus],
   );
-  const queueEndlessGemStreakReset = useCallback(() => {
+  const resetRunGemStreak = useCallback(() => {
     gemStreakRef.current = 0;
     gemStreakGenerationRef.current += 1;
+    if (overhaulRef.current) overhaulRef.current.counters.gemStreak = 0;
+    if (playScope !== "single") return;
     const runId = progressionRunIdRef.current;
     const requestUserId = userIdRef.current;
     if (!runId || !requestUserId) return;
-    gemStreakResetPendingRef.current = true;
     const resetStreak = async () => {
       if (
         userIdRef.current !== requestUserId ||
         progressionRunIdRef.current !== runId
-      ) {
-        gemStreakResetPendingRef.current = false;
-        return;
-      }
+      ) return;
+      // Earlier queued pickups must settle before damage breaks their chain.
+      gemStreakResetPendingRef.current = true;
       let lastError = "";
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const { error: syncError } = await supabase.rpc(
@@ -3483,7 +3505,7 @@ function SkywayGame() {
     };
     const queued = gemClaimQueueRef.current.then(resetStreak, resetStreak);
     gemClaimQueueRef.current = queued.catch(() => undefined);
-  }, []);
+  }, [playScope]);
   const applyVersusTimeStopState = useCallback(
     (
       payload: {
@@ -3639,7 +3661,7 @@ function SkywayGame() {
     timeStopRemainingRef.current = 0;
     timeStopDeadlineRef.current = 0;
     permanentObstacleSlowRef.current = 1;
-    pitchKatanaArmingRef.current = false;
+    pitchKatanaArmingRef.current = null;
     collisionWaveRef.current = restoring ? restoredWave : 0;
     damageTakenWaveRef.current = restoring ? restoredWave : 0;
     driftBoostRemainingRef.current = 0;
@@ -3722,7 +3744,6 @@ function SkywayGame() {
     flareLaneRef.current = null;
     flareActiveUntilRef.current = 0;
     flareCooldownUntilRef.current = restoring ? now + 30000 : 0;
-    flareBurnCountRef.current = 0;
     vialAllegianceUntilRef.current = 0;
     vialUsedRef.current = restoring;
     vialCooldownUntilRef.current = restoring
@@ -4511,6 +4532,9 @@ function SkywayGame() {
       adminTestModeActive,
       announceWave,
       availableCharacter,
+      isOnlineVersus,
+      versusOpponentCharacter,
+      setScore,
       canUseCharacter,
       clearFreezeEffect,
       mode,
@@ -4638,12 +4662,11 @@ function SkywayGame() {
       `BROKER SETTLED · +${settled.payout.gems.toFixed(2)} ${runIsTestModeRef.current ? "TEST GEMS" : "GEMS"} · +${settled.payout.attackPoints.toFixed(2)} COINS · +${Math.floor(settled.payout.score).toLocaleString()} SCORE`,
       1900,
     );
-  }, [hasCharacterAbility, isOnlineVersus, showAbilityNotice]);
+  }, [hasCharacterAbility, isOnlineVersus, setScore, showAbilityNotice]);
   const applyCharacterSelfDamage = useCallback(
     (damage: number, notice: string) => {
       const safeDamage = Math.max(0, damage);
-      if (safeDamage > 0 && playScope === "single")
-        queueEndlessGemStreakReset();
+      if (safeDamage > 0) resetRunGemStreak();
       const nextHearts = Math.max(0, state.current.hearts - safeDamage);
       state.current.hearts = nextHearts;
       setHearts(nextHearts);
@@ -4699,7 +4722,7 @@ function SkywayGame() {
       isBotPractice,
       isOnlineVersus,
       playScope,
-      queueEndlessGemStreakReset,
+      resetRunGemStreak,
       settleBrokerAtRunEnd,
       showAbilityNotice,
     ],
@@ -4757,7 +4780,7 @@ function SkywayGame() {
         runtime.hp=Math.max(0,Math.min(runtime.maxHp,effect.hp));state.current.hearts=runtime.hp;setHearts(runtime.hp);if(effect.maxHp!==undefined)void saveOverhaulCheckpoint(runtime);
       }else if(effect.type==="damage")applyCharacterSelfDamage(effect.amount,effect.reason||"ABILITY DAMAGE");
       else if(effect.type==="gems"||effect.type==="stardust")overhaulRewardRef.current[effect.type]+=Math.max(0,Math.floor(effect.amount));
-      else if(effect.type==="gem-streak-reset"){gemStreakRef.current=0;queueEndlessGemStreakReset();}
+      else if(effect.type==="gem-streak-reset")resetRunGemStreak();
       else if(effect.type==="coins"){versusPointsRef.current+=Math.max(0,Math.floor(effect.amount));setVersusPoints(versusPointsRef.current);}
       else if(effect.type==="move"){runtime.lane=effect.lane;state.current.lane=effect.lane;setLane(effect.lane);}
       else if(effect.type==="notice")showAbilityNotice(effect.text,1800);
@@ -4797,12 +4820,12 @@ function SkywayGame() {
         else if(effect.type==="collect")next=next.map(item=>effect.kinds.includes(item.kind)?{...item,lane:state.current.lane,y:90}:item);
         itemsSnapshotRef.current=next;setItems(next);
       }else if(effect.type==="opponent"){
-        if(effect.values?.self){if(effect.action==="reset-gem-streak"){gemStreakRef.current=0;queueEndlessGemStreakReset();}continue;}
+        if(effect.values?.self){if(effect.action==="reset-gem-streak")resetRunGemStreak();continue;}
         if(!runtime.online||!versusMatchRef.current)continue;
         void sendOverhaulCommand(runtime,effect.action,effect.values||{}).then(ok=>{if(ok&&overhaulRef.current===runtime&&versusMatchRef.current)void hydrateVersusStateRef.current?.(versusMatchRef.current,true);});
       }
     }
-  },[activeMapId,activeLaneCount,applyCharacterSelfDamage,healingEnabled,isOnlineVersus,queueEndlessGemStreakReset,showAbilityNotice,soundtrack,musicVolume,saveOverhaulCheckpoint,sendOverhaulCommand]);
+  },[activeMapId,activeLaneCount,applyCharacterSelfDamage,healingEnabled,isOnlineVersus,resetRunGemStreak,setScore,showAbilityNotice,soundtrack,musicVolume,saveOverhaulCheckpoint,sendOverhaulCommand]);
   overhaulApplyEffectsRef.current=applyOverhaulEffects;
   const resolveOverhaulChallenge=useCallback((source:OverhaulRuntime,kind:OverhaulChallengeKind,value:unknown,id:number)=>{
     if(overhaulRef.current!==source||!source.resolveChallenge(kind,value,id))return;
@@ -4827,7 +4850,7 @@ function SkywayGame() {
         return;
       damageLockedRef.current = true;
       preserveFreezeThroughHit(260);
-      if (playScope === "single") queueEndlessGemStreakReset();
+      resetRunGemStreak();
       const nextHearts = Math.max(0, state.current.hearts - damage);
       state.current.hearts = nextHearts;
       setHearts(nextHearts);
@@ -4869,7 +4892,7 @@ function SkywayGame() {
       isOnlineVersus,
       playScope,
       preserveFreezeThroughHit,
-      queueEndlessGemStreakReset,
+      resetRunGemStreak,
       settleBrokerAtRunEnd,
       showAbilityNotice,
     ],
@@ -5196,29 +5219,8 @@ function SkywayGame() {
       showAbilityNotice(message, 850);
       return;
     }
-    const beginGuard = (authoritativeCooldown?: unknown, authoritativeActiveUntil?: unknown) => {
-      const activation = activatePitchKatana(
-        pitchKatanaRef.current,
-        Date.now(),
-        frozenUntilRef.current > Date.now(),
-        getWaveSpeedMultiplier(wave),
-      );
-      if (!activation.activated) {
-        showAbilityNotice("KATANA COULD NOT ARM", 900);
-        return;
-      }
-      const parsedCooldown =
-        typeof authoritativeCooldown === "string"
-          ? Date.parse(authoritativeCooldown)
-          : NaN;
-      pitchKatanaRef.current = {
-        ...activation.state,
-        activeUntilMs: typeof authoritativeActiveUntil==="string" && Number.isFinite(Date.parse(authoritativeActiveUntil))
-          ? Math.min(activation.state.activeUntilMs,Date.parse(authoritativeActiveUntil)) : activation.state.activeUntilMs,
-        cooldownUntilMs: Number.isFinite(parsedCooldown)
-          ? parsedCooldown
-          : activation.state.cooldownUntilMs,
-      };
+    const beginGuard = (armed: typeof pitchKatanaRef.current) => {
+      pitchKatanaRef.current = armed;
       setPitchKatanaVersion((value) => value + 1);
       void audioEngine.playSfx("shield");
       showAbilityNotice(`KATANA ACTIVE · ${pitchKatanaActiveSeconds(getWaveSpeedMultiplier(wave)).toFixed(2)} SECOND GUARD`, 650);
@@ -5242,30 +5244,38 @@ function SkywayGame() {
         Math.max(0,pitchKatanaRef.current.activeUntilMs-Date.now())+20,
       );
     };
-    if (isOnlineVersus && versusMatchRef.current) {
-      if (pitchKatanaArmingRef.current) return;
-      pitchKatanaArmingRef.current = true;
+    if (isOnlineVersus) {
       const matchId = versusMatchRef.current;
+      if (!matchId || pitchKatanaArmingRef.current) return;
+      const request = { userId: userIdRef.current, generation: authSessionGenerationRef.current, matchId };
+      const isCurrent = () => mapRequestIsCurrent(request, {
+        userId: userIdRef.current, generation: authSessionGenerationRef.current,
+        sessionUserId: authSessionUserIdRef.current, matchId: versusMatchRef.current,
+      }) && waveRef.current === wave;
+      if (!isCurrent()) return;
+      const intent = Symbol();
+      pitchKatanaArmingRef.current = intent;
       showAbilityNotice("KATANA ARMING…", 650);
-      void supabase
-        .rpc("activate_1v1_katana", { p_match_id: matchId })
-        .then(({ data, error }) => {
-          pitchKatanaArmingRef.current = false;
-          if (versusMatchRef.current !== matchId) return;
-          if (error) {
-            setVersusResult(error.message);
-            showAbilityNotice("KATANA COULD NOT ARM", 1000);
+      void Promise.resolve(supabase.rpc("activate_1v1_katana", { p_match_id: matchId }))
+        .catch(() => ({ data: null, error: { message: "KATANA SYNC INTERRUPTED" } }))
+        .then(({data, error}) => {
+          if (pitchKatanaArmingRef.current !== intent) return;
+          pitchKatanaArmingRef.current = null;
+          if (!isCurrent() || !state.current.running || state.current.paused ||
+              state.current.wavePause || pitchKatanaRef.current.broken) return;
+          const armed = !error && frozenUntilRef.current <= Date.now() &&
+            confirmPitchKatana(preflight.state, matchId, data, Date.now());
+          if (!armed) {
+            if (error) setVersusResult(error.message);
+            showAbilityNotice(error ? "KATANA COULD NOT ARM" : "KATANA WINDOW MISSED", 1000);
             void hydrateVersusStateRef.current?.(matchId, true);
             return;
           }
-          beginGuard(
-            data?.katana_cooldown_until ?? data?.katana_cooldown_ends_at,
-            data?.active_until ?? data?.katana_active_until,
-          );
+          beginGuard(armed);
         });
       return;
     }
-    beginGuard();
+    beginGuard(preflight.state);
   }, [activeMapId, applyDirectMapDamage, isOnlineVersus, showAbilityNotice,wave]);
   const completeMove = useCallback(
     (destination: number, direction: number) => {
@@ -5352,6 +5362,8 @@ function SkywayGame() {
     [
       activeCharacter,
       activeMapId,
+      activeLegacyCharacter,
+      setScore,
       grantInvincibility,
       hasCharacterAbility,
       isOnlineVersus,
@@ -5603,12 +5615,10 @@ function SkywayGame() {
               void hydrateVersusStateRef.current?.(matchId, true);
               return;
             }
-            const authoritativeScore = Number(data?.score);
+            const authoritativeScore = readMatchScore(data?.score);
             const authoritativeHearts = Number(data?.hearts);
-            if (Number.isFinite(authoritativeScore)) {
-              scoreRef.current = Math.max(0, authoritativeScore);
-              setScore(scoreRef.current);
-            }
+            if (authoritativeScore !== undefined)
+              setScore((earned) => Math.max(earned, authoritativeScore));
             if (Number.isFinite(authoritativeHearts)) {
               state.current.hearts = Math.max(
                 0,
@@ -6426,6 +6436,8 @@ function SkywayGame() {
     abilityChoice,
     activeLaneCount,
     activeCharacter,
+    activeLegacyCharacter,
+    setScore,
     applyVersusTimeStopState,
     grantInvincibility,
     hasCharacterAbility,
@@ -6845,9 +6857,8 @@ function SkywayGame() {
     if (!target) return;
     hexChakramCooldownUntilRef.current = now + HEX_CHAKRAM_COOLDOWN_MS;
     setAbilityStateVersion((value) => value + 1);
-    setItems((current) =>
-      current.filter((item) => item.id !== result.target?.id),
-    );
+    itemsSnapshotRef.current = itemsSnapshotRef.current.filter(item => item.id !== target.id);
+    setItems(itemsSnapshotRef.current);
     if (isBotPractice) {
       const attackKind =
         target.kind === "spikes" ? "spike" : (target.kind as AttackId);
@@ -6857,23 +6868,9 @@ function SkywayGame() {
           () => attackKind,
         ),
       );
-    } else if (
-      isOnlineVersus &&
-      versusMatchRef.current &&
-      result.sentCopiesToOpponent > 0
-    ) {
-      const matchId = versusMatchRef.current;
-      const attackKind =
-        target.kind === "spikes" ? "spike" : (target.kind as AttackId);
-      for (let copy = 0; copy < result.sentCopiesToOpponent; copy += 1)
-        void supabase.rpc("reflect_1v1_attack", {
-          p_match_id: matchId,
-          p_reflection_id: `hex:${versusPickupNonceRef.current}:${waveRef.current}:${target.id}:${copy}`,
-          p_obstacle_type: attackKind,
-        });
     }
     showAbilityNotice(
-      isVersusRun
+      isBotPractice
         ? `VOID CHAKRAM · ${target.kind.toUpperCase()} ERASED · ×${result.sentCopiesToOpponent} SENT`
         : `VOID CHAKRAM · ${target.kind.toUpperCase()} ERASED`,
       1100,
@@ -6882,7 +6879,6 @@ function SkywayGame() {
   }, [
     hasCharacterAbility,
     isBotPractice,
-    isOnlineVersus,
     isVersusRun,
     showAbilityNotice,
   ]);
@@ -7089,15 +7085,14 @@ function SkywayGame() {
       const actorId = userIdRef.current;
       const snapshotRefresh = createVersusSnapshotRefresh(
         async () => {
-          await hydrateVersusStateRef.current?.(matchId, true);
+          await hydrateVersusStateRef.current?.(matchId, versusRunHydratedRef.current);
         },
         () =>
           versusMatchRef.current === matchId &&
           userIdRef.current === actorId,
       );
       versusSnapshotRefreshRef.current = snapshotRefresh;
-      const accessToken = getDataAccessToken(userIdRef.current);
-      if (accessToken) {
+      if (actorId) {
         const relay = new CloudflareVersusRealtime();
         cloudflareRealtimeRef.current = relay;
         setRealtimeMutationListener((functionName, args) => {
@@ -7118,7 +7113,9 @@ function SkywayGame() {
         });
         void relay.connect(
           matchId,
-          () => getDataAccessToken(userIdRef.current),
+          () => userIdRef.current === actorId && versusMatchRef.current === matchId
+            ? getRealtimeAccessToken(actorId)
+            : null,
           {
             onInvalidate: () => {
               snapshotRefresh.request();
@@ -7233,8 +7230,8 @@ function SkywayGame() {
             return;
           }
           setVersusOpponentHearts(Number(player.hearts));
-          if (Number.isFinite(Number(player.score)))
-            setVersusOpponentScore(Math.max(0, Number(player.score)));
+          const rivalScore = readMatchScore(player.score);
+          if (rivalScore !== undefined) setVersusOpponentScore(rivalScore);
           if (Number.isFinite(Number(player.current_wave_mushrooms)))
             setVersusOpponentMushrooms(
               Math.max(0, Number(player.current_wave_mushrooms)),
@@ -7351,25 +7348,29 @@ function SkywayGame() {
     restoredWave: number,
     laneCount: number,
   ) => {
+    const intent = versusHydrationIntentRef.current;
+    const actorId = userIdRef.current;
+    const current = () => versusMatchRef.current === matchId &&
+      userIdRef.current === actorId && versusHydrationIntentRef.current === intent;
     if (characterKey === "trickster_gambit") {
       const gambit = await supabase.rpc("get_1v1_gambit_state", {
         p_match_id: matchId,
       });
-      if (versusMatchRef.current !== matchId) return;
+      if (!current()) return;
       if (gambit.error)
-        setVersusResult("COUNTING CARDS DATABASE SETUP IS MISSING");
+        setVersusResult("COUNTING CARDS SYNC INTERRUPTED · RETRYING");
       else applyOnlineGambitPayload((gambit.data ?? {}) as OnlineGambitPayload);
     }
     const { data, error } = await supabase.rpc("get_1v1_ability_state", {
       p_match_id: matchId,
     });
-    if (versusMatchRef.current !== matchId) return;
+    if (!current()) return;
     if (error) {
       if (
         characterKey === "runner_comet" ||
         characterKey === "trickster_mirage"
       )
-        setVersusResult("CHARACTER ABILITY DATABASE SETUP IS MISSING");
+        setVersusResult("CHARACTER ABILITY SYNC INTERRUPTED · RETRYING");
       return;
     }
     const payload = (data ?? {}) as VersusAbilityStatePayload;
@@ -7449,8 +7450,8 @@ function SkywayGame() {
   };
   const hydrateVersusState = async (
     matchId: string,
-    preserveRunState = false,
-    freshMatch = false,
+    background = false,
+    joinedCountdown = false,
   ) => {
     const hydrationIntent = ++versusHydrationIntentRef.current;
     const actorId = userIdRef.current;
@@ -7466,9 +7467,16 @@ function SkywayGame() {
       setVersusResult(error?.message ?? "COULD NOT RESTORE THIS MATCH");
       return false;
     }
-    versusRunHydratedRef.current = true;
     const snapshot = data as VersusStatePayload;
+    const matchStatus = snapshot.match?.status;
+    if (!matchStatus || !snapshot.self) return false;
+    const { ignore, preserveRunState, freshMatch } = versusHydrationPlan(
+      hydratedMatchStatusRef.current, matchStatus, background, joinedCountdown,
+    );
+    if (ignore) return true;
     const network=readOverhaulNetwork(snapshot);
+    hydratedMatchStatusRef.current = matchStatus;
+    versusRunHydratedRef.current = true;
     if(network)setOverhaulRival(network.rival);
     // Retired Test Mode cannot start new runs; old in-flight test runs stay unranked.
     const restoredRunTestMode = snapshot.self?.test_mode === true;
@@ -7535,7 +7543,7 @@ function SkywayGame() {
     });
     const restoredWave = restoredProgress.wave;
     waveRef.current = restoredWave;
-    const restoredScore = restoredProgress.score;
+    let restoredScore = restoredProgress.score;
     const restoredHearts = Math.min(
       restoredMaxHearts,
       normalizeVersusHearts(Number(snapshot.self?.hearts) || 0),
@@ -7574,12 +7582,12 @@ function SkywayGame() {
             restoredWave,
           )
         : null;
-    const matchStatus = snapshot.match?.status ?? "playing";
     if (matchStatus !== "countdown") {
       setCharacterSelectionEndsAt(null);
       setMatchSetup(null);
     }
-    const selfEliminated = snapshot.self?.status === "eliminated";
+    const selfEliminated = snapshot.self.status === "eliminated" ||
+      (preserveRunState && versusSelfEliminatedRef.current);
     const matchFinished = matchStatus === "finished";
     const matchCancelled = matchStatus === "cancelled";
 
@@ -7588,7 +7596,12 @@ function SkywayGame() {
     // server-confirmed character selected for this match.
     if (!preserveRunState) setRunCharacterOverride(null);
     setVersusServerMaxHearts(restoredMaxHearts);
-    if(network){overhaulClockRef.current=network.clock;overhaulDeliveriesRef.current=network.deliveries;}
+    // Clear the previous run before applying this match's saved streak.
+    if (!preserveRunState) resetCharacterAbilityState(freshMatch ? undefined : restoredWave);
+    if (network) {
+      overhaulClockRef.current = network.clock;
+      overhaulDeliveriesRef.current = network.deliveries.filter(event => event.action !== "score");
+    }
     if(!preserveRunState||!overhaulRef.current?.online){
       overhaulRef.current?.close();
       const runtime=new OverhaulRuntime({key:characterKey,owned:ownedCharacterKeys,online:true,map:restoredMap,initialWave:restoredWave,laneCount:restoredMapRules.laneCount,opponentKey:snapshot.opponent?.character_key||undefined,legalKeys:OVERHAUL_CHARACTERS.filter(c=>isCharacterClassAllowed(restoredMap,c.classKey)).map(c=>c.key)});
@@ -7599,7 +7612,18 @@ function SkywayGame() {
 
       if(checkpoint&&typeof checkpoint.pickupNonce==="string"&&/^[a-z0-9-]{1,80}$/i.test(checkpoint.pickupNonce))versusPickupNonceRef.current=checkpoint.pickupNonce;
       if(checkpoint&&Number.isSafeInteger(checkpoint.nextItemId))id.current=Math.max(id.current,Number(checkpoint.nextItemId));
-      if(checkpoint&&Number.isSafeInteger(checkpoint.gemStreak))gemStreakRef.current=Math.max(0,Number(checkpoint.gemStreak));
+      if(restored&&checkpoint&&Number.isSafeInteger(checkpoint.gemStreak))gemStreakRef.current=Math.max(0,Number(checkpoint.gemStreak));
+    }
+    const currentRuntime = overhaulRef.current;
+    if (currentRuntime && network && !matchFinished && !matchCancelled) {
+      const transfers = reconcileScoreDeliveries(
+        scoreRef.current, readMatchScore(snapshot.self.score) ?? restoredScore,
+        preserveRunState, network.deliveries, id => currentRuntime.claimDelivery(id),
+      );
+      restoredScore = transfers.score;
+      if (transfers.acknowledge.length)
+        void queueOverhaulNetwork(currentRuntime, "acknowledge_six_class_events",
+          { p_event_ids: transfers.acknowledge });
     }
     if (!preserveRunState) {
       const restoredLane =
@@ -7618,7 +7642,6 @@ function SkywayGame() {
       setItems(visible);
       processedPickupIdsRef.current.clear();
       ambientHazardStreakRef.current = { kind: null, count: 0 };
-      resetCharacterAbilityState(freshMatch ? undefined : restoredWave);
       const restoredWaveProgress = (restoredWave - 1) * WAVE_PROGRESS_LENGTH;
       waveProgressRef.current = restoredWaveProgress;
       setWaveProgress(restoredWaveProgress);
@@ -7659,7 +7682,6 @@ function SkywayGame() {
     if (!preserveRunState)
       timeStopUsedRef.current = Boolean(snapshot.self?.zenith_time_stop_used);
     applyVersusTimeStopState(snapshot.self ?? {});
-    scoreRef.current = restoredScore;
     setScore(restoredScore);
     setWave(restoredWave);
     // Only Terminal has authoritative cross-player sword damage. An ordinary
@@ -7698,12 +7720,11 @@ function SkywayGame() {
     setVersusOpponentHearts(
       Math.max(0, Number(snapshot.opponent?.hearts) || 0),
     );
-    setVersusOpponentScore(
-      Math.max(
-        0,
-        Number(snapshot.opponent?.final_score ?? snapshot.opponent?.score) || 0,
-      ),
-    );
+    const rivalScore = readMatchScore(snapshot.opponent?.score);
+    const finalRival = matchFinished || matchCancelled
+      ? readMatchScore(snapshot.opponent?.final_score) : undefined;
+    const displayedRival = finalRival ?? rivalScore;
+    if (displayedRival !== undefined) setVersusOpponentScore(displayedRival);
     setVersusSelfMushrooms(
       Math.max(0, Number(snapshot.self?.current_wave_mushrooms) || 0),
     );
@@ -7738,18 +7759,26 @@ function SkywayGame() {
         : pitchKatanaRef.current.cooldownUntilMs,
     };
     setPitchKatanaVersion((value) => value + 1);
-    if(overhaulCharacter(characterKey)?.legacyRuntime||masteries.account.quests[characterKey as MasteryKey]?.masteryEnabled)await hydrateVersusAbilityState(
+    if(!selfEliminated && !matchFinished && !matchCancelled && (overhaulCharacter(characterKey)?.legacyRuntime||masteries.account.quests[characterKey as MasteryKey]?.masteryEnabled))await hydrateVersusAbilityState(
       matchId,
       characterKey,
       restoredWave,
       restoredMapRules.laneCount,
     );
-    if (versusMatchRef.current !== matchId) return false;
-    if(overhaulRef.current&&matchStatus==="playing"){
+    if (versusMatchRef.current !== matchId || userIdRef.current !== actorId) return false;
+    if (versusHydrationIntentRef.current !== hydrationIntent) return true;
+    if(!selfEliminated && overhaulRef.current&&matchStatus==="playing"){
       const runtime=overhaulRef.current;
       if(network&&network.clock.wave>runtime.wave&&!runtime.phase){runtime.beginWave(network.clock.wave);overhaulNextWaveRef.current=null;}
       receiveOverhaulDeliveries();overhaulApplyEffectsRef.current();
-      if(!runtime.phase&&state.current.wavePause===false&&Number(snapshot.self?.wave)===runtime.wave+1&&snapshot.self?.status==="playing")setVersusSyncRetry(v=>v+1);
+      // A completion submitted just before the server's 40-second boundary
+      // returns the old playing row. Retry only after the shared clock opens,
+      // and stop as soon as this player's intermission has been accepted.
+      if (network && !runtime.phase && !network.clock.paused &&
+          snapshot.self.status === "playing" && !state.current.wavePause &&
+          restoredWave === network.clock.wave + 1 &&
+          network.clock.serverAt - network.clock.startedAt >= 40_000)
+        setVersusSyncRetry(v => v + 1);
     }
     setPlayScope("versus");
     if (!preserveRunState) setVersusGuideOpen(true);
@@ -7803,11 +7832,8 @@ function SkywayGame() {
       setVersusPhase("finished");
       setVersusIntermissionReady(false);
       versusFinishedRef.current = true;
-      const finalSelfScore = Number(snapshot.self?.final_score);
-      if (Number.isFinite(finalSelfScore)) {
-        scoreRef.current = Math.max(0, finalSelfScore);
-        setScore(scoreRef.current);
-      }
+      const finalSelfScore = readMatchScore(snapshot.self?.final_score);
+      if (finalSelfScore !== undefined) setScore(finalSelfScore);
       if (matchCancelled) setVersusResult("MATCH CANCELLED");
       else {
         const outcome = String(
@@ -7927,7 +7953,7 @@ function SkywayGame() {
   };
   hydrateVersusStateRef.current = hydrateVersusState;
   useEffect(() => {
-    if (realtimeMode !== "cloudflare" || playScope !== "versus") return;
+    if (realtimeMode !== "cloudflare" || playScope !== "versus" || versusPhase === "finished") return;
     const matchId = versusMatchRef.current;
     if (!matchId) return;
     let pending = false;
@@ -7944,8 +7970,17 @@ function SkywayGame() {
         pending = false;
       }
     };
+    const resume = () => {
+      if (document.visibilityState === "visible") void sync();
+    };
     const timer = window.setInterval(() => void sync(), 1_500);
-    return () => window.clearInterval(timer);
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
   }, [playScope, versusPhase]);
   const beginVersusMatch = async (
     matchId: string,
@@ -7978,6 +8013,7 @@ function SkywayGame() {
     setMainView("versus");
     setVersusOpponent(opponent || "RIVAL");
     setVersusOpponentHearts(3);
+    setScore(0);
     setVersusOpponentScore(0);
     setVersusSelfMushrooms(0);
     setVersusOpponentMushrooms(0);
@@ -8002,7 +8038,7 @@ function SkywayGame() {
       setVersusResult("MATCH CONNECTION INTERRUPTED · RETRYING");
       const retryHydration = () => {
         setTimeout(async () => {
-          if (versusMatchRef.current !== matchId) return;
+          if (versusMatchRef.current !== matchId || versusRunHydratedRef.current) return;
           const recovered = await hydrateVersusState(
             matchId,
             false,
@@ -8841,7 +8877,7 @@ function SkywayGame() {
         atlasLaneElapsedRef.current += dt;
         if (atlasLaneElapsedRef.current >= atlasLaneLimitRef.current) {
           atlasLaneElapsedRef.current = 0;
-          if (playScope === "single") queueEndlessGemStreakReset();
+          resetRunGemStreak();
           const nextHearts = Math.max(0, state.current.hearts - 2);
           const finalCrush = nextHearts <= 0;
           state.current.hearts = nextHearts;
@@ -9346,18 +9382,8 @@ function SkywayGame() {
             n.lane === flareLaneRef.current &&
             (n.kind === "log" || n.kind === "barrel" || n.kind === "snowflake")
           ) {
-            flareBurnCountRef.current += 1;
-            if (n.attackToken && isOnlineVersus && versusMatchRef.current)
-              void supabase.rpc("reflect_1v1_attack", {
-                p_match_id: versusMatchRef.current,
-                p_reflection_id: `flare:${versusPickupNonceRef.current}:${wave}:${n.id}`,
-                p_obstacle_type: n.kind,
-              });
-            if (flareBurnCountRef.current % 10 === 0)
-              showAbilityNotice(
-                `FLARE MASTERED · COOLDOWN ${Math.max(15, 30 - Math.floor(flareBurnCountRef.current / 10) * 5)}s`,
-                900,
-              );
+            // Flare burns the hazard. Like Hex and Relay, its incoming token
+            // is acknowledged with the wave, never spent as a Pitch block.
             return [];
           }
           if (pendingKatanaReflectionIdsRef.current.has(n.id)) return [n];
@@ -9643,25 +9669,29 @@ function SkywayGame() {
                   const waitsForServer = katanaCollision.kind === "deflected";
                   if (waitsForServer)
                     pendingKatanaReflectionIdsRef.current.add(n.id);
-                  const reflectionArgs = n.attackToken
-                    ? {
-                        p_match_id: matchId,
-                        p_reflection_id: reflectionId,
-                        p_obstacle_type: attackKind,
-                        p_source_attack_id: n.attackToken,
-                      }
-                    : {
-                        p_match_id: matchId,
-                        p_reflection_id: reflectionId,
-                        p_obstacle_type: attackKind,
-                      };
-                  void supabase
-                    .rpc("reflect_1v1_attack", reflectionArgs)
+                  const request = { userId: userIdRef.current, generation: authSessionGenerationRef.current, matchId };
+                  // The legacy three-argument wrapper forwards null here.
+                  // Always name the four-argument overload to keep routing unambiguous.
+                  const reflectionArgs = {
+                    p_match_id: matchId,
+                    p_reflection_id: reflectionId,
+                    p_obstacle_type: attackKind,
+                    p_source_attack_id: n.attackToken ?? null,
+                  };
+                  void Promise.resolve(supabase.rpc("reflect_1v1_attack", reflectionArgs))
+                    .catch(() => ({data:null, error:{message:"KATANA SYNC INTERRUPTED"}}))
                     .then(({ data, error }) => {
+                      if (!mapRequestIsCurrent(request, {
+                        userId: userIdRef.current, generation: authSessionGenerationRef.current,
+                        sessionUserId: authSessionUserIdRef.current, matchId: versusMatchRef.current,
+                      })) return;
                       pendingKatanaReflectionIdsRef.current.delete(n.id);
-                      if (versusMatchRef.current !== matchId) return;
-                      if (error) {
-                        setVersusResult(error.message);
+                      if (waveRef.current !== wave || !state.current.running) return;
+                      if (error || data?.match_id !== matchId ||
+                          data?.reflection_id !== reflectionId ||
+                          data?.outcome !== (waitsForServer ? "reflected" : "broken")) {
+                        setVersusResult(error?.message ?? "KATANA SYNC INTERRUPTED");
+                        void hydrateVersusStateRef.current?.(matchId, true);
                         if (waitsForServer) {
                           pitchKatanaRef.current = {
                             ...pitchKatanaRef.current,
@@ -9695,9 +9725,10 @@ function SkywayGame() {
                       };
                       setPitchKatanaVersion((value) => value + 1);
                       if (waitsForServer) {
-                        setItems((current) =>
-                          current.filter((candidate) => candidate.id !== n.id),
-                        );
+                        // The next frame reads this snapshot before React may
+                        // commit. Remove the confirmed hazard from both.
+                        itemsSnapshotRef.current = itemsSnapshotRef.current.filter(candidate => candidate.id !== n.id);
+                        setItems(itemsSnapshotRef.current);
                         void audioEngine.playSfx("shield");
                         setFlash("shield");
                         setTimeout(() => setFlash(""), 150);
@@ -9832,19 +9863,20 @@ function SkywayGame() {
                     applyAuthoritativeVersusPoints(data?.obstacle_points);
                   });
             } else if (n.kind === "gem") {
-              const pickup=overhaul?.pickup("gem",gemStreakRef.current+1);
+              const streakPickup = n.guardBlue && !isVersusRun
+                ? guardBlueGemPickup(gemStreakRef.current)
+                : advanceGemStreak({ consecutivePickups: gemStreakRef.current });
+              const pickup=overhaul?.pickup("gem",streakPickup.state.consecutivePickups);
               if(pickup?.handled)return [];
 
               masteryRuntime.resolvedMisses.add(n.id);
               void audioEngine.playSfx("gem");
-              const streakPickup = isVersusRun
-                ? null
-                : n.guardBlue?guardBlueGemPickup(gemStreakRef.current):advanceGemStreak({
-                    consecutivePickups: gemStreakRef.current,
-                  });
-              if (streakPickup)
-                gemStreakRef.current = streakPickup.state.consecutivePickups;
-              const gemAward = pickup?.gemCount ?? streakPickup?.gemsAwarded ?? 1;
+              gemStreakRef.current = streakPickup.state.consecutivePickups;
+              // Duels use the hitless chain for character effects, while the
+              // wallet still gets the match receipt's one-Gem base reward.
+              if (isVersusRun && gemStreakRef.current > 1)
+                showAbilityNotice(`GEM STREAK · ${gemStreakRef.current}`, 950);
+              const gemAward = isVersusRun ? 1 : pickup?.gemCount ?? streakPickup.gemsAwarded;
               const adjustedGemAward = hasCharacterAbility(
                 "trickster_pickpocket",
               )
@@ -9872,7 +9904,7 @@ function SkywayGame() {
                 setTimeout(() => setGemBump(false), 500);
                 if (guest && adjustedGemAward > 1)
                   showAbilityNotice(
-                    `GEM STREAK ×${streakPickup?.multiplier ?? 1} · +${adjustedGemAward} GEMS`,
+                    `GEM STREAK ×${streakPickup.multiplier} · +${adjustedGemAward} GEMS`,
                     950,
                   );
               }
@@ -10384,7 +10416,7 @@ function SkywayGame() {
                 driftLastMoveAtRef.current = 0;
                 showAbilityNotice("SLIPSTREAM · CHAIN RESET", 800);
               }
-              if (playScope === "single") queueEndlessGemStreakReset();
+              resetRunGemStreak();
               void audioEngine.playSfx("hit");
               damageTakenWaveRef.current = wave;
               if (hasCharacterAbility("medic_mender"))
@@ -10702,19 +10734,13 @@ function SkywayGame() {
           relayRetained = retained.filter(
             (item) => !dischargedIds.has(item.id),
           );
-          discharged.forEach((item) => {
-            const attackKind: AttackId =
-              item.kind === "spikes" ? "spike" : (item.kind as AttackId);
-            if (isBotPractice) {
+          if (isBotPractice) {
+            discharged.forEach((item) => {
+              const attackKind: AttackId =
+                item.kind === "spikes" ? "spike" : (item.kind as AttackId);
               playerAttacksAgainstBotRef.current.push(attackKind);
-            } else if (isOnlineVersus && versusMatchRef.current) {
-              void supabase.rpc("reflect_1v1_attack", {
-                p_match_id: versusMatchRef.current,
-                p_reflection_id: `relay:${versusPickupNonceRef.current}:${wave}:${item.id}`,
-                p_obstacle_type: attackKind,
-              });
-            }
-          });
+            });
+          }
         }
         const retainedIds = new Set(relayRetained.map((item) => item.id));
         // Abilities and collision recovery may remove an object before it leaves
@@ -10889,6 +10915,11 @@ function SkywayGame() {
     raf = requestAnimationFrame(tick);
     return () => {document.removeEventListener("visibilitychange",resetFrameClock);cancelAnimationFrame(raf);};
   }, [
+    setScore,
+    activeLegacyCharacter,
+    applyOverhaulEffects,
+    receiveOverhaulDeliveries,
+    saveOverhaulCheckpoint,
     running,
     paused,
     wavePause,
@@ -10923,7 +10954,7 @@ function SkywayGame() {
     showAbilityNotice,
     soundtrack,
     queueGemClaim,
-    queueEndlessGemStreakReset,
+    resetRunGemStreak,
     recordRuinsPumpkin,
     queueOnlineCoinAward,
     applyAuthoritativeVersusPoints,
@@ -10959,10 +10990,6 @@ function SkywayGame() {
       if (cometRemovalQueueRef.current.wave <= completedWave)
         cometRemovalQueueRef.current = { wave: 0, counts: {} };
       setWave(next);
-      if (playScope !== "single") {
-        gemStreakRef.current = 0;
-        gemStreakGenerationRef.current += 1;
-      }
       volcanoStationaryMsRef.current = 0;
       if (activeMapId === "pitch") {
         pitchKatanaRef.current = resetPitchKatanaAtWaveEnd(
@@ -11091,7 +11118,7 @@ function SkywayGame() {
               : roundedHealthForConditions(waveEndHearts) <= 1,
         );
         if (fulfilled.length !== oracleProphecies.length) {
-          if (playScope === "single") queueEndlessGemStreakReset();
+          resetRunGemStreak();
           state.current.hearts = 0;
           setHearts(0);
           showAbilityNotice("PROPHECY FAILED", 1400);
@@ -11343,7 +11370,7 @@ function SkywayGame() {
     versusOpponentHearts,
     showAbilityNotice,
     acknowledgeSpawnedVersusAttacks,
-    queueEndlessGemStreakReset,
+    resetRunGemStreak,
     recordRuinsPumpkin,
     mastered,
     recordMastery,
@@ -11497,6 +11524,9 @@ function SkywayGame() {
           );
           if (versusMatchRef.current !== matchId) return;
           if (error) {
+            if (error.code === "MATCH_TIMEOUT" &&
+                await hydrateVersusStateRef.current?.(matchId, true)) return;
+            if (versusMatchRef.current !== matchId) return;
             setVersusResult("MATCH SYNC INTERRUPTED · RETRYING");
             setVersusCountdown(1);
             setVersusIntermissionReady(true);
@@ -11660,6 +11690,9 @@ function SkywayGame() {
     if (!matchId) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    // The Cloudflare path already polls through the shared snapshot queue.
+    // Racing another timer invalidates slow responses before they can apply.
+    if (realtimeMode === "cloudflare") return;
     const pollBarrier = async () => {
       await hydrateVersusStateRef.current?.(matchId, true);
       if (stopped || versusMatchRef.current !== matchId) return;
@@ -11677,6 +11710,7 @@ function SkywayGame() {
     if (!matchId) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    if (realtimeMode === "cloudflare") return;
     const pollResult = async () => {
       await hydrateVersusStateRef.current?.(matchId, true);
       if (
@@ -11700,13 +11734,12 @@ function SkywayGame() {
       !versusRunHydratedRef.current ||
       (versusPhase !== "playing" &&
         versusPhase !== "intermission" &&
-        versusPhase !== "eliminated" &&
-        versusPhase !== "finished")
+        versusPhase !== "eliminated")
     )
       return;
     const matchId = versusMatchRef.current;
     const locallyEliminated = hearts <= 0;
-    if (versusPhase === "finished" && !locallyEliminated) return;
+    if (versusFinishedRef.current) return;
     if(overhaulRef.current?.phase)return;
     const nextStatus = locallyEliminated
       ? "eliminated"
@@ -11722,7 +11755,9 @@ function SkywayGame() {
         return;
       if(locallyEliminated){await gemClaimQueueRef.current.catch(()=>undefined);await endMasterySession();}
       if(versusMatchRef.current!==matchId||versusStateSyncIntentRef.current!==syncIntent)return;
-      if(!await overhaulNetworkQueueRef.current)return;
+      // Preserve command order. A rejected character command must not discard
+      // the independent health, score, wave or elimination update behind it.
+      await overhaulNetworkQueueRef.current.catch(() => false);
       await enqueueVersusStateSync(async () => {
         if (
           versusMatchRef.current !== matchId ||
@@ -11752,6 +11787,9 @@ function SkywayGame() {
           );
           data = response.data as VersusStatePayload | null;
           syncError = response.error?.message ?? "";
+          if (response.error?.code === "MATCH_TIMEOUT" &&
+              versusMatchRef.current === matchId && versusStateSyncIntentRef.current === syncIntent)
+            await hydrateVersusStateRef.current?.(matchId, true);
         } catch {
           syncError = "connection interrupted";
         }
@@ -11782,6 +11820,11 @@ function SkywayGame() {
           applyAuthoritativeVersusPoints(data?.self?.obstacle_points);
         const serverStatus = String(data?.match?.status ?? "");
         if (serverStatus === "finished" || serverStatus === "cancelled") {
+          const finalScore = readMatchScore(data?.self?.final_score);
+          if (finalScore !== undefined) setScore(finalScore);
+          const rivalScore = readMatchScore(data?.opponent?.final_score ?? data?.opponent?.score);
+          if (rivalScore !== undefined) setVersusOpponentScore(rivalScore);
+          hydratedMatchStatusRef.current = serverStatus;
           versusFinishedRef.current = true;
           forgetActiveVersusSession();
           setVersusResult(
@@ -11838,6 +11881,7 @@ function SkywayGame() {
     };
     void syncState();
   }, [
+    setScore,
     hearts,
     wave,
     over,
@@ -11865,10 +11909,12 @@ function SkywayGame() {
             p_match_id: matchId,
             p_score: scoreRef.current,
           });
-          if (error && versusMatchRef.current === matchId)
-            await hydrateVersusStateRef.current?.(matchId, true);
+          if (error && versusMatchRef.current === matchId) {
+            if (versusSnapshotRefreshRef.current) versusSnapshotRefreshRef.current.request();
+            else await hydrateVersusStateRef.current?.(matchId, true);
+          }
         } finally {
-          versusScoreSyncPendingRef.current = false;
+          if (versusMatchRef.current === matchId) versusScoreSyncPendingRef.current = false;
         }
       });
     };

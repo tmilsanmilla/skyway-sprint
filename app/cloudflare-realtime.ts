@@ -5,8 +5,8 @@ import {
   resolveTurnCredentialExpiresAtMs,
   resolveTurnRefreshDelayMs,
   resolveTurnRefreshRetryDelayMs,
-} from "@/lib/realtime-refresh";
-import { resolveRealtimeMode } from "./realtime-mode";
+} from "../lib/realtime-refresh.ts";
+import { resolveRealtimeMode } from "./realtime-mode.ts";
 import {
   createPeerRateGuardState,
   createPeerSequenceGuardState,
@@ -16,12 +16,15 @@ import {
   guardPeerSequence,
   guardPeerSignalKind,
   guardPeerMotion,
+  isPeerSignalingTerminalClose,
   normalizePeerInvalidationDomains,
+  OUTGOING_INVALIDATION_INTERVAL_MS,
   PEER_CONTROL_RATE_LIMIT,
   PEER_CONTROL_RATE_WINDOW_MS,
   PEER_CONTROL_VIOLATION_LIMIT,
   PEER_MAX_PENDING_ICE_CANDIDATES,
   PEER_SIGNAL_VIOLATION_LIMIT,
+  PEER_SIGNALING_MAX_RECONNECT_ATTEMPT,
   PeerInvalidationDispatcher,
   resolvePeerSignalingReconnect,
   sanitizePeerIceCandidate,
@@ -31,7 +34,7 @@ import {
   type PeerSignalKind,
   type PeerSignalQuotaState,
   type RealtimeDomain,
-} from "./realtime-peer-limits";
+} from "./realtime-peer-limits.ts";
 
 export type { RealtimeDomain } from "./realtime-peer-limits";
 
@@ -68,6 +71,9 @@ type WelcomeMessage = {
 };
 
 const configuredMode = process.env.NEXT_PUBLIC_1V1_REALTIME_MODE?.trim();
+const RELAY_HEARTBEAT_MS = 8_000;
+const RELAY_CONNECT_TIMEOUT_MS = 10_000;
+const PEER_RECOVERY_GRACE_MS = 3_000;
 export const realtimeMode = resolveRealtimeMode({
   configuredMode,
   neonDataApiUrl: process.env.NEXT_PUBLIC_NEON_DATA_API_URL,
@@ -105,12 +111,18 @@ export class CloudflareVersusRealtime {
   private motionChannel: RTCDataChannel | null = null;
   private controlChannel: RTCDataChannel | null = null;
   private pingTimer: number | null = null;
+  private socketTimeout: number | null = null;
+  private peerRecoveryTimer: number | null = null;
+  private peerRecoveryAttempts = 0;
+  private openingSignaling = false;
   private signalingReconnectTimer: number | null = null;
   private iceRefreshTimer: number | null = null;
   private iceRefreshFailures = 0;
   private iceServersExpiresAtMs = 0;
   private iceRefreshFallbackReported = false;
   private invalidationDispatcher: PeerInvalidationDispatcher | null = null;
+  private outgoingInvalidations: PeerInvalidationDispatcher | null = null;
+  private lastInvalidationReason = "";
   private controlSequenceGuard: PeerSequenceGuardState =
     createPeerSequenceGuardState();
   private controlRateGuard: PeerRateGuardState = createPeerRateGuardState();
@@ -144,6 +156,7 @@ export class CloudflareVersusRealtime {
     this.accessTokenProvider =
       typeof accessToken === "function" ? accessToken : () => accessToken;
     this.hooks = hooks;
+    window.addEventListener("online", this.recoverOnline);
     const generation = this.generation;
     this.invalidationDispatcher = new PeerInvalidationDispatcher(
       async (domains) => {
@@ -156,11 +169,7 @@ export class CloudflareVersusRealtime {
 
   private async requestBootstrap(generation: number) {
     const accessToken = (await this.accessTokenProvider?.())?.trim();
-    if (
-      generation !== this.generation ||
-      !this.matchId ||
-      !accessToken
-    )
+    if (generation !== this.generation || !this.matchId || !accessToken)
       throw new Error("Sign in required.");
     const response = await fetch("/api/realtime/bootstrap", {
       method: "POST",
@@ -173,10 +182,11 @@ export class CloudflareVersusRealtime {
         clientInstanceId: createClientInstanceId(),
       }),
       cache: "no-store",
+      signal: AbortSignal.timeout(RELAY_CONNECT_TIMEOUT_MS),
     });
-    const payload = (await response.json().catch(() => null)) as
-      | BootstrapPayload
-      | null;
+    const payload = (await response
+      .json()
+      .catch(() => null)) as BootstrapPayload | null;
     if (
       !response.ok ||
       !payload?.signalingUrl ||
@@ -197,8 +207,7 @@ export class CloudflareVersusRealtime {
   private scheduleIceRefresh(generation: number, delayMs?: number) {
     this.clearIceRefreshTimer();
     const delay =
-      delayMs ??
-      resolveTurnRefreshDelayMs(this.iceServersExpiresAtMs);
+      delayMs ?? resolveTurnRefreshDelayMs(this.iceServersExpiresAtMs);
     this.iceRefreshTimer = window.setTimeout(() => {
       this.iceRefreshTimer = null;
       void this.refreshIceServers(generation);
@@ -217,8 +226,7 @@ export class CloudflareVersusRealtime {
     )
       return;
     const nextIceServers = payload.iceServers;
-    if (applyToPeer)
-      applyRefreshedTurnConfiguration(this.peer, nextIceServers);
+    if (applyToPeer) applyRefreshedTurnConfiguration(this.peer, nextIceServers);
     this.iceServers = nextIceServers;
     this.iceServersExpiresAtMs = resolveTurnCredentialExpiresAtMs(
       payload.iceServersExpiresAt,
@@ -259,6 +267,47 @@ export class CloudflareVersusRealtime {
     }
   }
 
+  private readonly recoverOnline = () => {
+    if (
+      !this.socket &&
+      !this.openingSignaling &&
+      this.signalingReconnectTimer === null
+    )
+      void this.openSignaling(this.generation, 0);
+  };
+
+  private clearSocketTimers() {
+    if (this.pingTimer !== null) window.clearInterval(this.pingTimer);
+    if (this.socketTimeout !== null) window.clearTimeout(this.socketTimeout);
+    this.pingTimer = null;
+    this.socketTimeout = null;
+  }
+
+  private clearPeerRecovery() {
+    if (this.peerRecoveryTimer !== null)
+      window.clearTimeout(this.peerRecoveryTimer);
+    this.peerRecoveryTimer = null;
+  }
+
+  private recoverSocket(socket: WebSocket, attempt: number) {
+    if (this.socket !== socket || this.signalingQuarantined) return;
+    // A half-open socket may never send a close event. Detach it first so
+    // a late close cannot schedule a second connection or evict its successor.
+    this.socket = null;
+    this.clearSocketTimers();
+    socket.close(4000, "Reconnect");
+    if (attempt <= PEER_SIGNALING_MAX_RECONNECT_ATTEMPT)
+      this.scheduleSignalingReconnect(
+        this.generation,
+        attempt,
+        1_000 * 2 ** Math.max(0, attempt - 1),
+      );
+    else
+      this.hooks?.onFallback(
+        "Realtime relay unavailable. Match syncing continues.",
+      );
+  }
+
   private async openSignaling(generation: number, attempt: number) {
     if (
       generation !== this.generation ||
@@ -267,11 +316,8 @@ export class CloudflareVersusRealtime {
       this.signalingQuarantined
     )
       return;
-    if (
-      this.socket?.readyState === WebSocket.OPEN ||
-      this.socket?.readyState === WebSocket.CONNECTING
-    )
-      return;
+    if (this.openingSignaling || this.socket) return;
+    this.openingSignaling = true;
     try {
       const payload = await this.requestBootstrap(generation);
       if (generation !== this.generation) return;
@@ -285,6 +331,12 @@ export class CloudflareVersusRealtime {
       );
       this.socket = socket;
       let opened = false;
+      let lastPing = 0;
+      let missedPongs = 0;
+      this.socketTimeout = window.setTimeout(
+        () => this.recoverSocket(socket, attempt + 1),
+        RELAY_CONNECT_TIMEOUT_MS,
+      );
       socket.addEventListener("message", (event) => {
         if (
           generation !== this.generation ||
@@ -292,7 +344,10 @@ export class CloudflareVersusRealtime {
           typeof event.data !== "string"
         )
           return;
-        void this.handleSignalMessage(event.data).catch(() => {
+        void this.handleSignalMessage(event.data, (seq) => {
+          if (seq === lastPing) missedPongs = 0;
+        }).catch(() => {
+          if (generation !== this.generation || this.socket !== socket) return;
           this.noteSignalViolation(
             "Peer negotiation failed. Safe match syncing is still active.",
           );
@@ -301,21 +356,32 @@ export class CloudflareVersusRealtime {
       socket.addEventListener("open", () => {
         if (generation !== this.generation || this.socket !== socket) return;
         opened = true;
+        this.clearSocketTimers();
         this.pingTimer = window.setInterval(() => {
+          if (this.socket !== socket) return;
+          if (missedPongs >= 2) {
+            this.recoverSocket(socket, attempt + 1);
+            return;
+          }
+          missedPongs++;
+          lastPing = ++this.sequence;
           this.sendSignal({
             v: 1,
             type: "ping",
-            seq: ++this.sequence,
+            seq: lastPing,
             clientTimeMs: Date.now(),
           });
-        }, 15_000);
+        }, RELAY_HEARTBEAT_MS);
       });
       socket.addEventListener("close", (event) => {
         if (generation !== this.generation || this.socket !== socket) return;
         this.socket = null;
-        if (this.pingTimer) window.clearInterval(this.pingTimer);
-        this.pingTimer = null;
+        this.clearSocketTimers();
         if (this.signalingQuarantined) return;
+        if (isPeerSignalingTerminalClose(event.code)) {
+          this.close(false);
+          return;
+        }
         const reconnect = resolvePeerSignalingReconnect({
           closeCode: event.code,
           opened,
@@ -334,14 +400,14 @@ export class CloudflareVersusRealtime {
           );
       });
       socket.addEventListener("error", () => {
-        if (generation === this.generation)
+        if (generation === this.generation && this.socket === socket)
           this.hooks?.onFallback(
             "Realtime relay interrupted. Safe match syncing is still active.",
           );
       });
     } catch (error) {
       if (generation !== this.generation) return;
-      if (attempt < 3) {
+      if (attempt < PEER_SIGNALING_MAX_RECONNECT_ATTEMPT) {
         this.scheduleSignalingReconnect(
           generation,
           attempt + 1,
@@ -354,6 +420,8 @@ export class CloudflareVersusRealtime {
           ? error.message
           : "Realtime relay is unavailable. Safe match syncing is still active.",
       );
+    } finally {
+      if (generation === this.generation) this.openingSignaling = false;
     }
   }
 
@@ -375,8 +443,13 @@ export class CloudflareVersusRealtime {
   }
 
   private sendSignal(message: Record<string, unknown>) {
-    if (this.socket?.readyState === WebSocket.OPEN)
-      this.socket.send(JSON.stringify(message));
+    const socket = this.socket;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    try {
+      socket.send(JSON.stringify(message));
+    } catch {
+      if (message.type !== "leave") this.recoverSocket(socket, 1);
+    }
   }
 
   private quarantineSignaling(message: string) {
@@ -423,6 +496,9 @@ export class CloudflareVersusRealtime {
   }
 
   private createPeer(negotiationId: string) {
+    this.clearPeerRecovery();
+    this.outgoingInvalidations?.close();
+    this.outgoingInvalidations = null;
     this.motionChannel?.close();
     this.controlChannel?.close();
     this.peer?.close();
@@ -477,18 +553,45 @@ export class CloudflareVersusRealtime {
       this.installDataChannel(event.channel, peerGeneration),
     );
     peer.addEventListener("connectionstatechange", () => {
-      if (peer.connectionState === "failed")
+      if (this.peer !== peer || this.peerGeneration !== peerGeneration) return;
+      if (peer.connectionState === "connected") {
+        this.clearPeerRecovery();
+        this.peerRecoveryAttempts = 0;
+        return;
+      }
+      if (
+        peer.connectionState !== "disconnected" &&
+        peer.connectionState !== "failed"
+      )
+        return;
+      if (this.peerRecoveryTimer !== null || this.signalingQuarantined) return;
+      if (this.peerRecoveryAttempts >= PEER_SIGNALING_MAX_RECONNECT_ATTEMPT) {
         this.hooks?.onFallback(
-          "Peer relay interrupted. Safe match syncing is still active.",
+          "Peer relay unavailable. Match syncing continues.",
         );
+        return;
+      }
+      this.peerRecoveryTimer = window.setTimeout(() => {
+        this.peerRecoveryTimer = null;
+        if (
+          this.peer !== peer ||
+          this.peerGeneration !== peerGeneration ||
+          peer.connectionState === "connected" ||
+          this.signalingQuarantined
+        )
+          return;
+        this.peerRecoveryAttempts++;
+        // Rejoin this match using a fresh ticket. Either slot can do this;
+        // the Worker still designates exactly one offerer via welcome/joined.
+        if (this.socket?.readyState === WebSocket.OPEN)
+          this.recoverSocket(this.socket, this.peerRecoveryAttempts);
+        else this.recoverOnline();
+      }, PEER_RECOVERY_GRACE_MS);
     });
     return peer;
   }
 
-  private installDataChannel(
-    channel: RTCDataChannel,
-    peerGeneration: number,
-  ) {
+  private installDataChannel(channel: RTCDataChannel, peerGeneration: number) {
     if (peerGeneration !== this.peerGeneration) {
       channel.close();
       return;
@@ -505,6 +608,33 @@ export class CloudflareVersusRealtime {
         return;
       }
       this.controlChannel = channel;
+      this.outgoingInvalidations?.close();
+      this.outgoingInvalidations = new PeerInvalidationDispatcher(
+        (domains) => {
+          if (
+            peerGeneration !== this.peerGeneration ||
+            this.controlChannel !== channel ||
+            channel.readyState !== "open" ||
+            channel.bufferedAmount > 16_384
+          )
+            return;
+          channel.send(
+            JSON.stringify({
+              v: 1,
+              type: "invalidate",
+              matchId: this.matchId,
+              seq: ++this.controlSequence,
+              sentAtMs: Date.now(),
+              domains,
+              reason: this.lastInvalidationReason,
+            }),
+          );
+        },
+        undefined,
+        undefined,
+        undefined,
+        OUTGOING_INVALIDATION_INTERVAL_MS,
+      );
     } else {
       channel.close();
       return;
@@ -589,7 +719,9 @@ export class CloudflareVersusRealtime {
         ordered: false,
         maxRetransmits: 0,
       });
-      this.controlChannel = peer.createDataChannel("control", { ordered: true });
+      this.controlChannel = peer.createDataChannel("control", {
+        ordered: true,
+      });
       this.installDataChannel(this.motionChannel, peerGeneration);
       this.installDataChannel(this.controlChannel, peerGeneration);
       const offer = await peer.createOffer();
@@ -614,8 +746,7 @@ export class CloudflareVersusRealtime {
         sdp: offer.sdp,
       });
     } finally {
-      if (generation === this.generation)
-        this.localOfferInFlight = false;
+      if (generation === this.generation) this.localOfferInFlight = false;
     }
   }
 
@@ -649,7 +780,7 @@ export class CloudflareVersusRealtime {
     }
   }
 
-  private async handleSignalMessage(raw: string) {
+  private async handleSignalMessage(raw: string, pong: (seq: unknown) => void) {
     if (raw.length > 65_536) return;
     let message: Record<string, unknown>;
     try {
@@ -658,6 +789,10 @@ export class CloudflareVersusRealtime {
       return;
     }
     if (message.v !== 1 || typeof message.type !== "string") return;
+    if (message.type === "pong") {
+      pong(message.seq);
+      return;
+    }
     if (message.type === "welcome") {
       const welcome = message as unknown as WelcomeMessage;
       this.initiator = welcome.initiator;
@@ -727,8 +862,7 @@ export class CloudflareVersusRealtime {
           sdp: answer.sdp,
         });
       } finally {
-        if (generation === this.generation)
-          this.remoteOfferInFlight = false;
+        if (generation === this.generation) this.remoteOfferInFlight = false;
       }
       return;
     }
@@ -785,10 +919,7 @@ export class CloudflareVersusRealtime {
       }
       const peerGeneration = this.peerGeneration;
       if (!peer.remoteDescription) {
-        if (
-          this.pendingCandidates.length >=
-          PEER_MAX_PENDING_ICE_CANDIDATES
-        ) {
+        if (this.pendingCandidates.length >= PEER_MAX_PENDING_ICE_CANDIDATES) {
           this.quarantineSignaling(
             "Peer connection data exceeded safe limits. Safe match syncing is still active.",
           );
@@ -813,40 +944,43 @@ export class CloudflareVersusRealtime {
   }
 
   sendMotion(laneIndex: number) {
-    if (this.motionChannel?.readyState !== "open") return;
-    this.motionChannel.send(
-      JSON.stringify({
-        v: 1,
-        type: "motion",
-        matchId: this.matchId,
-        seq: ++this.motionSequence,
-        sentAtMs: Date.now(),
-        laneIndex,
-      }),
-    );
+    if (
+      this.motionChannel?.readyState !== "open" ||
+      this.motionChannel.bufferedAmount > 16_384
+    )
+      return;
+    try {
+      this.motionChannel.send(
+        JSON.stringify({
+          v: 1,
+          type: "motion",
+          matchId: this.matchId,
+          seq: ++this.motionSequence,
+          sentAtMs: Date.now(),
+          laneIndex,
+        }),
+      );
+    } catch {
+      // A dropped lane hint must not turn an acknowledged DB write into a failure.
+    }
   }
 
   sendInvalidate(domains: RealtimeDomain[], reason: string) {
     if (this.controlChannel?.readyState !== "open") return;
-    this.controlChannel.send(
-      JSON.stringify({
-        v: 1,
-        type: "invalidate",
-        matchId: this.matchId,
-        seq: ++this.controlSequence,
-        sentAtMs: Date.now(),
-        domains,
-        reason,
-      }),
-    );
+    this.lastInvalidationReason = reason;
+    this.outgoingInvalidations?.enqueue(domains);
   }
 
   close(sendLeave = true) {
     this.generation += 1;
-    if (sendLeave)
-      this.sendSignal({ v: 1, type: "leave", reason: "home" });
-    if (this.pingTimer) window.clearInterval(this.pingTimer);
-    this.pingTimer = null;
+    window.removeEventListener("online", this.recoverOnline);
+    this.openingSignaling = false;
+    if (sendLeave) this.sendSignal({ v: 1, type: "leave", reason: "home" });
+    this.clearSocketTimers();
+    this.clearPeerRecovery();
+    this.peerRecoveryAttempts = 0;
+    this.outgoingInvalidations?.close();
+    this.outgoingInvalidations = null;
     if (this.signalingReconnectTimer !== null)
       window.clearTimeout(this.signalingReconnectTimer);
     this.signalingReconnectTimer = null;

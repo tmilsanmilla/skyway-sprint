@@ -1,3 +1,5 @@
+import { getGemStreakMultiplier } from "./gem-streak-rules.ts";
+
 /** Solo progress is staged locally and committed by one owned, idempotent
  * settlement after play. Local recovery data never authorizes a reward. */
 type ObjectValue = Record<string, unknown>;
@@ -91,7 +93,7 @@ export function createSoloRunBuffer({rpc,owner,view,storage}:{rpc:Rpc;owner:()=>
    if(name==="reset_endless_gem_streak"){capture(d);d.streak=0;d.actions.push({kind:"reset",at:number(d.latest?.elapsed),wave:number(view()?.wave,1)});return ok({streak:0,buffered:true});}
    if(name==="claim_player_gem"){
     capture(d);const pickup=String(args.p_pickup_id),previous=d.actions.find(a=>a.kind==="gem"&&a.id===pickup);if(previous)return ok({is_new:false,total_gems:d.gems,buffered:true});
-    d.streak++;let amount=d.streak<=5?d.streak:d.streak<=10?5:d.streak-5;const character=String(d.latest?.key||d.character);if(["misc_prospector","trickster_burglar"].includes(character))amount=2*d.streak-1;
+    d.streak++;let amount=getGemStreakMultiplier(d.streak);const character=String(d.latest?.key||d.character);if(["misc_prospector","trickster_burglar"].includes(character))amount=2*d.streak-1;
     d.gems+=amount;d.actions.push({kind:"gem",id:pickup,at:number(d.latest?.elapsed),wave:number(view()?.wave,1),checkpoint:d.latest?copy(d.latest):undefined});
     return ok({is_new:true,total_gems:d.gems,gems_awarded:amount,streak:d.streak,buffered:true});
    }

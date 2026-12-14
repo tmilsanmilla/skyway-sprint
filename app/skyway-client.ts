@@ -11,6 +11,7 @@ import {
 } from "@neondatabase/postgrest-js";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import {createSoloRunBuffer,type SoloRpcResult,type SoloView} from "./solo-run-buffer.ts";
+import { notifyVersusMutation, recoverableAbilities, rejectedBeforeAbility } from "./versus-mutation.ts";
 
 const neonDataApiUrl = process.env.NEXT_PUBLIC_NEON_DATA_API_URL?.trim();
 const neonAuthProxyUrl =
@@ -47,11 +48,11 @@ const jwtClaims = (token: string): { exp?: number; sub?: string } => {
     return {};
   }
 };
-const dataToken = async () => {
+const dataToken = async (forceRefresh = false) => {
   const current = dataSession;
   if (!current) return null;
   if (!current.pixelPulse) {
-    if ((jwtClaims(current.accessToken).exp ?? 0) > Date.now() / 1000 + 30)
+    if (!forceRefresh && (jwtClaims(current.accessToken).exp ?? 0) > Date.now() / 1000 + 30)
       return current.accessToken;
     if (nativeTokenRefresh?.session !== current) {
       const promise = (async () => {
@@ -111,7 +112,48 @@ const databaseClient = {
         data: null,
         error: { message: "The Neon game database is not configured." },
       });
-    return neonDataClient.rpc(functionName, args, options);
+    const request = neonDataClient.rpc(functionName, args, options);
+    const polling = ["get_1v1_state", "get_1v1_ability_state", "get_1v1_gambit_state",
+      "get_photon_race_state"].includes(functionName);
+    const progress = ["sync_1v1_score", "update_1v1_state", "update_1v1_terminal_state",
+      "sync_1v1_progression", "six_class_checkpoint_v1", "acknowledge_six_class_events"
+    ].includes(functionName);
+    const ability = recoverableAbilities.has(functionName) && typeof args?.p_match_id === "string";
+    if (polling || progress || ability) {
+      // Release the shared queue if fetch stalls. Never replay a timeout.
+      // The match owner reads back state before sending fresh progress.
+      const controller = new AbortController();
+      const failure = { data: null, error: { code: "MATCH_TIMEOUT", message: ability
+        ? "Ability sync interrupted. Checking match state…"
+        : "Match sync interrupted. Retrying…" } };
+      let timeout: ReturnType<typeof globalThis.setTimeout>;
+      const deadline = new Promise<typeof failure>((resolve) => {
+        timeout = globalThis.setTimeout(() => {
+          controller.abort();
+          resolve(failure);
+        }, polling ? 6_000 : 8_000);
+      });
+      const session = dataSession;
+      const first = Promise.resolve(request.abortSignal(controller.signal));
+      const result = ability && session ? first.then(async response => {
+        if (controller.signal.aborted || dataSession !== session || session.pixelPulse ||
+            !rejectedBeforeAbility(functionName, response.status, response.error))
+          return response;
+        // A routine-entry denial is safe to retry exactly once. Never repeat
+        // uncertain writes or move an action to a different session.
+        const rejectedToken = session.accessToken;
+        if (jwtClaims(rejectedToken).sub !== session.userId) return response;
+        const renewed = await dataToken(true).catch(() => null);
+        if (controller.signal.aborted || dataSession !== session ||
+            !renewed || renewed === rejectedToken || jwtClaims(renewed).sub !== session.userId)
+          return response;
+        return neonDataClient.rpc(functionName, args, options).abortSignal(controller.signal);
+      }) : first;
+      return Promise.race([result, deadline])
+        .catch(() => failure)
+        .finally(() => globalThis.clearTimeout(timeout));
+    }
+    return request;
   },
 } as unknown as {
   from: (relation: string) => unknown;
@@ -144,19 +186,7 @@ const routedRpc = (
   options?: Record<string, unknown>,
 ) => {
   const result = soloRuns.rpc(functionName, args, options);
-  const isOneVOneMutation =
-    functionName.includes("1v1") &&
-    !functionName.startsWith("get_") &&
-    typeof args?.p_match_id === "string";
-  if (!isOneVOneMutation) return result;
-  return Promise.resolve(result).then((response) => {
-    const error =
-      response && typeof response === "object" && "error" in response
-        ? response.error
-        : null;
-    if (!error) realtimeMutationListener?.(functionName, args ?? {});
-    return response;
-  });
+  return notifyVersusMutation(result, functionName, args, realtimeMutationListener);
 };
 
 /**
@@ -198,6 +228,15 @@ export const getDataAccessToken = (expectedUserId?: string | null) => {
   if (expectedUserId !== undefined && dataSession?.userId !== expectedUserId)
     return null;
   return dataSession?.accessToken ?? null;
+};
+
+// Relay bootstrap can run while no data call is active. Use the same
+// refresh flight as game data and keep it bound to the original player.
+export const getRealtimeAccessToken = async (expectedUserId: string) => {
+  const original = dataSession;
+  if (!original || original.userId !== expectedUserId) return null;
+  const token = await dataToken();
+  return dataSession === original ? token : null;
 };
 
 type SignOutDataRevocationOptions = {

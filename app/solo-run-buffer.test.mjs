@@ -10,6 +10,29 @@ function fixture(){
  return {get b(){return this.buffer??=make();},make,calls,rows,read,actor:id=>actor=id,handle:f=>handler=f};
 }
 async function start(f){await f.b.rpc('start_progression_run');await f.b.rpc('bind_six_class_run_v1',{p_run_id:run,p_mode:'hardcore',p_character_key:'runner_ace'});await f.b.rpc('begin_mastery_session',{p_context_id:run,p_context_type:'endless',p_character_key:'runner_ace',p_trial_key:null});}
+test('hitless solo streaks survive wave transitions and a duplicate receipt past x7',async()=>{
+ const f=fixture();await start(f);
+ const claim=id=>f.b.rpc('claim_player_gem',{p_context_id:run,p_pickup_id:String(id)});
+ let total=f.read.gems;
+ for(let i=1;i<=25;i++){
+  f.read.wave=1+Math.floor((i-1)/6);
+  f.read.checkpoint.elapsed=i*5;
+  await f.b.rpc('sync_progression_run',{p_run_id:run,p_wave:f.read.wave,p_active:true});
+  const {data}=await claim(i);
+  const reward=i<=5?i:i<=10?5:i-5;
+  total+=reward;
+  assert.equal(data.streak,i);
+  assert.equal(data.gems_awarded,reward);
+  assert.equal(data.total_gems,total);
+  if(i===13)assert.equal((await claim(i)).data.is_new,false);
+ }
+ await f.b.rpc('reset_endless_gem_streak',{p_run_id:run});
+ assert.equal((await claim(26)).data.gems_awarded,1);
+ await f.b.rpc('finish_six_class_run_v1',{p_run_id:run});
+ const actions=f.calls.at(-1).args.p_payload.actions;
+ assert.deepEqual(actions.map(a=>a.kind),[...Array(25).fill('gem'),'reset','gem']);
+ assert.equal(actions[12].wave,3);
+});
 test('solo play writes only its original start receipt until the run ends',async()=>{
  const f=fixture();await start(f);
  for(let i=1;i<=20;i++){f.read.checkpoint.elapsed=i*.5;await f.b.rpc('sync_progression_run',{p_run_id:run,p_wave:1,p_active:true});await f.b.rpc('record_six_class_run_v1',{p_run_id:run,p_checkpoint:f.read.checkpoint});await f.b.rpc('credit_mastery_events',{p_session_id:run,p_batch:[{seq:i,at:i*.5,type:'frame',seconds:.5,hp:1}]});}

@@ -81,8 +81,13 @@ export class OverhaulRuntime {
   duck: {id:string;key:"b"|"p";until:number;done:boolean}|null=null;
   networkPaused=false;
   cloakPopup:string|null=null;
+  claimDelivery(id: string) {
+    if (this.closed || this.deliveries.has(id)) return false;
+    this.deliveries.add(id);
+    return true;
+  }
   receive(id:string,action:string,values:Record<string,unknown>,seconds:number){
-    if(this.closed||this.deliveries.has(id))return false;this.deliveries.add(id);
+    if(!this.claimDelivery(id))return false;
     const duration=Math.max(0,Math.min(300,seconds));
     if(action==="conic-check")this.interference={id,shape:Math.max(0,Math.min(9,Number(values.shape)||0)),retryAt:0};
     else if(action==="pterodactyl"||action==="infinity")this.duck={id,key:action==="infinity"?"p":"b",until:this.elapsed+duration,done:false};

@@ -89,7 +89,9 @@ test("item guide includes the exact core hazard and pickup behavior", () => {
   assert.match(ITEM_GUIDES.snowflake.description, /do not break your Gem streak/i);
   assert.match(ITEM_GUIDES.pumpkin.description, /missing three in a row/i);
   assert.match(ITEM_GUIDES.gem.description, /(?:stay|hold)s? at 5 for five more gems/i);
-  assert.match(ITEM_GUIDES.gem.description, /cap(?:s)? at 7 until.*damage/i);
+  assert.match(ITEM_GUIDES.gem.description, /carries across waves until you take damage/i);
+  assert.match(ITEM_GUIDES.gem.description, /grows by 1 per Gem without a cap/i);
+  assert.match(ITEM_GUIDES.gem.description, /duels.*base reward of 1 Gem/i);
   assert.match(
     CONTROL_GUIDES.find(({ name }) => name === "Move")?.description ?? "",
     /swipe to move one lane.*tap a lane to step one lane toward it/i,

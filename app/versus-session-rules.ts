@@ -116,6 +116,63 @@ export const shouldAnnounceHydratedVersusWave = ({
   !preserveRunState ||
   restoredWave !== previousWave;
 
+// Match setup and the game loop share a polling channel. The first playing
+// snapshot binds the actual two picks and map, even if a background poll won
+// the race. A late response to "choose character" is then an ordinary refresh.
+export function versusHydrationPlan(
+  previous: string | null,
+  status: string,
+  background: boolean,
+  joinedCountdown: boolean,
+) {
+  const started = previous !== null && previous !== "countdown";
+  const terminal = previous === "finished" || previous === "cancelled";
+  return {
+    ignore: (started && status === "countdown") || (terminal && status !== previous),
+    preserveRunState: started ||
+      (background && previous === "countdown" && status === "countdown"),
+    freshMatch: !started && (joinedCountdown || previous === "countdown" || status === "countdown"),
+  };
+}
+
+// Publish the numeric total synchronously for both the render and the next
+// heartbeat. A React render can lag one or more frames behind the simulation.
+export function updateRunScore(
+  current: number,
+  update: number | ((value: number) => number),
+) {
+  const next = typeof update === "function" ? update(current) : update;
+  return Number.isFinite(next) ? Math.max(0, Math.floor(next)) : current;
+}
+
+export function readMatchScore(value: unknown): number | undefined {
+  if (typeof value !== "number" && !(typeof value === "string" && /^\d+$/.test(value))) return;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+// The match row already includes Jester gifts and Pickpocket transfers.
+// Adjust only the local, potentially newer tally before merging the two.
+// Reconnecting players start from the saved total, even on a lost ACK.
+export function reconcileScoreDeliveries(
+  local: number,
+  saved: number,
+  live: boolean,
+  events: readonly { id: string; action: string; values: Record<string, unknown> }[],
+  claim: (id: string) => boolean,
+) {
+  const acknowledge: string[] = [];
+  for (const event of events) {
+    if (event.action !== "score") continue;
+    acknowledge.push(event.id);
+    if (claim(event.id) && live) {
+      const delta = Number(event.values.amount);
+      if (Number.isSafeInteger(delta)) local = Math.max(0, local + delta);
+    }
+  }
+  return { score: live ? Math.max(local, saved) : saved, acknowledge };
+}
+
 /** Invalidation/poll responses can predate a frame or a queued heartbeat.
  * Only a fresh restore/final result replaces progress; background reads must
  * never rewind a live local run while its writes are still in flight. */

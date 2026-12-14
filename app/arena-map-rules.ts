@@ -895,6 +895,36 @@ export const activatePitchKatana = (
   };
 };
 
+/** A snapshot arriving before the arm reply may already show this swing's
+ * cooldown. Reconcile the accepted press, without starting a second swing. */
+export function confirmPitchKatana(
+  preflight: PitchKatanaState,
+  matchId: string,
+  reply: unknown,
+  now: number,
+): PitchKatanaState | null {
+  if (!reply || typeof reply !== "object") return null;
+  const data = reply as Record<string, unknown>;
+  const end = data.active_until ?? data.katana_active_until;
+  const cooldown = data.katana_cooldown_until ?? data.katana_cooldown_ends_at;
+  if (data.match_id !== matchId || typeof end !== "string" ||
+      typeof cooldown !== "string" || preflight.activationStartedAtMs === null)
+    return null;
+  const serverEnd = Date.parse(end);
+  const cooldownUntilMs = Date.parse(cooldown);
+  if (!Number.isFinite(serverEnd) || !Number.isFinite(cooldownUntilMs) ||
+      serverEnd <= now || cooldownUntilMs < serverEnd) return null;
+  const duration = preflight.activeUntilMs - preflight.activationStartedAtMs;
+  const activeUntilMs = Math.min(now + duration, serverEnd);
+  return {
+    ...preflight,
+    activeUntilMs,
+    cooldownUntilMs,
+    movementLockedUntilMs: activeUntilMs +
+      PITCH_KATANA_RULES.postActiveMovementLockSeconds * 1_000,
+  };
+}
+
 export type PitchKatanaCollision =
   | {
       readonly kind: "inactive";
