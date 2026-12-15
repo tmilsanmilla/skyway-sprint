@@ -1,0 +1,6 @@
+body { font: 600 12px/1.4 system-ui, sans-serif; text-align: center; margin: 0; color: #1b2b3b; }
+button { color: #121e2a; font: 750 15px system-ui, sans-serif; background: #ffce48; padding: 10px 14px; border: 2px solid #162635; border-radius: 8px; box-shadow: 0 3px #162635; margin: 4px; cursor: pointer }
+button:hover { background: #ffe18b }
+button:focus-visible { outline: 3px solid #1968ba; outline-offset: 1px }
+button:disabled { cursor: wait; opacity: .7 }
+p { margin: 6px 0 0 }
