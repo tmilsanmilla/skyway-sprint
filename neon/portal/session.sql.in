@@ -1,0 +1,201 @@
+-- Only the original game's service calls these private routines. Email
+-- locates possible accounts. Only a fresh verified session can bind one.
+create function app_private.skyway_portal_candidate(address text)
+ returns jsonb language sql stable security definer set search_path='' as $candidate$
+ select jsonb_build_object(
+   'id',a.id,'verified',a."emailVerified",
+   'password',bool_or(p."providerId"='credential' and p.password is not null),
+   'google',bool_or(p."providerId"='google'),
+   'version',encode(extensions.digest(convert_to(jsonb_agg(jsonb_build_array(
+     p.id,p."providerId",extract(epoch from case when p."providerId"='google' then p."createdAt" else p."updatedAt" end),
+     a."emailVerified",app_private.pixel_native_credential_stamp(a.id)) order by p.id)::text,'UTF8'),'sha256'),'hex')
+ )
+ from neon_auth."user" a join neon_auth.account p on p."userId"=a.id
+ where lower(btrim(a.email))=address and app_private.pixel_native_admission(a.id)
+  and not app_private.has_active_ban(a.id,'account',null)
+  and ((p."providerId"='credential' and p.password is not null) or p."providerId"='google')
+  and not exists(select from app_private.pixel_links x where x.user_id=a.id or lower(trim(x.email))=address)
+  and not exists(select from neon_auth."user" x where lower(trim(x.email))=address and x.id<>a.id)
+ group by a.id,a."emailVerified" having count(distinct p."providerId")=count(*)
+$candidate$;
+revoke all on function app_private.skyway_portal_candidate(text) from public,anon,anonymous,authenticated,skyway_server_runtime,skyway_server_api;
+
+create function app_private.skyway_portal_first(s uuid, cv bigint, device bytea, payload jsonb, expires timestamptz)
+ returns jsonb language plpgsql security definer set search_path='' as $first$
+declare
+ p jsonb:=payload->'profile'; how text:=payload->>'action';
+ address text:=lower(btrim(p->>'email')); proof uuid:=(p->>'proof_id')::uuid;
+ proof_start timestamptz:=to_timestamp((p->>'authenticated')::bigint);
+ proof_end timestamptz:=to_timestamp((p->>'deadline')::bigint/1000.0);
+ native jsonb:=payload->'native'; player uuid; owner_ref uuid; current_owner jsonb;
+ short_hash text:=encode(extensions.gen_random_bytes(32),'hex');
+begin
+ if session_user<>'skyway_server_runtime' or not app_private.pixel_valid_profile(p)
+   or p->>'subject' is distinct from s::text or (p->>'credential_version')::bigint is distinct from cv
+   or (p->>'email_verified')::boolean is not true or p->>'email' is distinct from address
+   or proof is null or proof_start is null or proof_start>clock_timestamp() or proof_end is null or expires is null
+   or proof_end>proof_start+interval '90 seconds' or expires>proof_end or clock_timestamp()>=expires
+   or coalesce(p->>'flow','')!~'^[a-f0-9]{64}$' then raise exception 'Refresh your connection' using errcode='42501';end if;
+ perform pg_advisory_xact_lock(hashtextextended('skyway-pixel:'||s::text,0));
+ perform pg_advisory_xact_lock(hashtextextended('skyway-pixel-email:'||address,0));
+ if exists(select from app_private.pixel_first_link_receipts where proof_jti=proof)
+   or exists(select from app_private.pixel_links where subject=s or lower(trim(email))=address)
+   or exists(select from public.player_devices d where d.token_hash=device
+       and app_private.has_active_ban(null,'device',d.id))
+ then raise exception 'Skyway connection changed' using errcode='23505';end if;
+ if how='link' then
+   player:=(native->>'id')::uuid;
+   if player is null or native->>'session' is null then raise exception 'Existing player required' using errcode='42501';end if;
+   perform pg_advisory_xact_lock(hashtextextended('skyway-pixel-native:'||player::text,0));
+   perform 1 from neon_auth."user" where id=player and "emailVerified" and lower(btrim(email))=address for update;
+   if not found then raise exception 'Verify both accounts' using errcode='42501';end if;
+   perform 1 from neon_auth.session where "userId"=player and id::text=native->>'session' and
+      "expiresAt">expires and "createdAt">=proof_start-interval '1 second' and "createdAt"<=clock_timestamp() for share;
+   if not found then raise exception 'Verify your original account again' using errcode='42501';end if;
+   perform 1 from neon_auth.account where "userId"=player and "providerId" in ('credential','google') for share;
+   current_owner:=app_private.skyway_portal_candidate(address);
+   if current_owner is null or current_owner->>'id' is distinct from player::text
+     or (current_owner->>'verified')::boolean is not true
+     or current_owner->>'version' is distinct from native->>'version'
+   then raise exception 'Account ownership changed' using errcode='42501';end if;
+ elsif how='create' and not (payload?'native') then
+   if exists(select from neon_auth."user" where lower(trim(email))=address)
+   then raise exception 'A player already exists' using errcode='23505';end if;
+ else raise exception 'Invalid connection' using errcode='22023';end if;
+ if clock_timestamp()>=expires then raise exception 'Confirmation expired' using errcode='42501';end if;
+
+ -- Keep the game's username, uniqueness, reserved-account and permission
+ -- checks. The legacy routine requires a hash. Remove the temporary row in
+ -- the same transaction. No independent login can be used or committed.
+ perform app_private.pixel_bind_account_v2(s,p->>'username',address,true,player,short_hash,how,
+    (p->>'profile_version')::bigint,cv,false);
+ select user_id into strict owner_ref from app_private.pixel_links
+   where issuer='https://pixel-pulse-websites.vercel.app/api/sso' and subject=s and credential_version=cv and email_verified;
+ if (player is not null and player<>owner_ref) or not app_private.pixel_native_admission(owner_ref)
+    or app_private.has_active_ban(owner_ref,'account',null) then raise exception 'Account changed' using errcode='42501';end if;
+ perform app_private.pixel_ensure_auth_identity(s,owner_ref);
+ delete from app_private.pixel_sessions where token_hash=short_hash and subject=s;
+ if not found then raise exception 'Player confirmation was not saved';end if;
+ insert into app_private.pixel_first_link_receipts(proof_jti,subject,user_id,target_mode)
+ values(proof,s,owner_ref,how);
+ if clock_timestamp()>=expires then raise exception 'Confirmation expired' using errcode='42501';end if;
+ return jsonb_build_object('state','ready');
+end $first$;
+revoke all on function app_private.skyway_portal_first(uuid,bigint,bytea,jsonb,timestamptz) from public,anon,anonymous,authenticated,skyway_server_api,skyway_server_runtime;
+
+-- Single statement. All mutations, including the replay receipt, roll
+-- back on any stale deadline, changed owner, or denied gameplay action.
+create function app_private.skyway_portal(payload jsonb, trusted jsonb)
+ returns jsonb language plpgsql security definer set search_path='' as $portal$
+declare
+ op text:=payload->>'kind';
+ host text:='https://pixel-pulse-websites.vercel.app/api/sso';
+ s uuid:=(trusted->>'subject')::uuid;
+ cv bigint:=(trusted->>'epoch')::bigint;
+ j uuid:=(trusted->>'nonce')::uuid;
+ issued timestamptz:=to_timestamp((trusted->>'issued')::bigint);
+ expires timestamptz:=to_timestamp((trusted->>'until')::bigint/1000.0);
+ device text:=trusted->>'installation';
+ h bytea:=extensions.digest(convert_to(device,'UTF8'),'sha256');
+ link app_private.pixel_links%rowtype;
+ member uuid; username text;
+ candidate jsonb; address text:=payload->>'address';
+ prior text:=current_setting('request.jwt.claims',true);
+ item jsonb; out_item jsonb; answers jsonb:='[]';
+begin
+ if session_user<>'skyway_server_runtime' or op is null or op is distinct from trusted->>'operation'
+    or issued is null or expires is null or clock_timestamp()<issued
+    or clock_timestamp()>=expires or expires>issued+interval '5 seconds' or j is null
+ then raise exception 'Session expired' using errcode='42501';end if;
+ if op='availability' and payload='{"kind":"availability"}'::jsonb and s is null then
+   -- No player, credential or database values leave this probe.
+   perform set_config('request.jwt.claims','{"scope":"pixel-check"}',true);
+   if (auth.jwt()->>'scope') is distinct from 'pixel-check' or auth.uid() is not null or
+      not has_function_privilege('skyway_server_runtime','app_private.skyway_portal(jsonb,jsonb)','execute')
+      or has_table_privilege('skyway_server_runtime','app_private.skyway_portal_receipts','select')
+   then raise exception 'Runtime check unavailable';end if;
+   perform set_config('request.jwt.claims',coalesce(nullif(prior,''),'{}'),true);
+   return jsonb_build_object('ready',clock_timestamp()<expires);
+ end if;
+ if s is null or cv is null or cv not between 0 and 9007199254740991
+    or device is null or device!~'^[a-f0-9]{64}$'
+ then raise exception 'Invalid session' using errcode='42501';end if;
+ if op='connect' then return app_private.skyway_portal_first(s,cv,h,payload,expires);end if;
+
+ select * into link from app_private.pixel_links l where l.issuer=host and l.subject=s;
+ if link.user_id is null then
+   if op='lookup' then
+     if address is null or address<>lower(btrim(address)) or length(address)>254 or address!~'^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'
+     then raise exception 'Verify your address' using errcode='42501';end if;
+     candidate:=app_private.skyway_portal_candidate(address);
+     if candidate is not null then
+       return jsonb_build_object('state',case when (candidate->>'verified')::boolean then 'native'
+         when (candidate->>'password')::boolean then 'unverified' else 'conflict' end, 'candidate',candidate);
+     end if;
+     if exists(select from neon_auth."user" where lower(btrim(email))=address)
+        or exists(select from app_private.pixel_links where lower(btrim(email))=address or subject=s)
+     then return '{"state":"conflict"}';end if;
+     return '{"state":"new"}';
+   end if;
+   return '{"state":"connect"}';
+ end if;
+ if op in ('lookup','session') and cv>link.credential_version then
+   -- Only an authenticated current Pixel epoch can retire an older binding.
+   -- No update to a credential or username is performed here.
+   if not app_private.pixel_native_admission(link.user_id) or not link.email_verified or
+      not exists(select from neon_auth."user" a where a.id=link.user_id and a."emailVerified") or
+      app_private.has_active_ban(link.user_id,'account',null) or
+      exists(select from public.player_devices d where d.token_hash=h and app_private.has_active_ban(link.user_id,'device',d.id))
+   then raise exception 'Player unavailable' using errcode='42501';end if;
+   perform app_private.pixel_retire_credentials(s,cv);
+ end if;
+ select l.user_id,l.username into member,username
+ from app_private.pixel_links l join neon_auth."user" a on a.id=l.user_id
+ where l.issuer=host and l.subject=s and l.credential_version=cv and l.email_verified and a."emailVerified"
+   and app_private.pixel_native_admission(l.user_id)
+   and not app_private.has_active_ban(l.user_id,'account',null)
+   and not exists(select from public.player_devices d where d.token_hash=h and app_private.has_active_ban(l.user_id,'device',d.id))
+ for share of l,a;
+ if member is null or member<>link.user_id or clock_timestamp()>=expires
+ then raise exception 'Player unavailable' using errcode='42501';end if;
+ if op='lookup' then return '{"state":"ready"}';end if;
+ if op='session' then return jsonb_build_object('state','ready','player',jsonb_build_object('id',member,'name',username));end if;
+ if op<>'game' or payload->>'player' is distinct from member::text
+    or jsonb_typeof(payload->'calls') is distinct from 'array' or jsonb_array_length(payload->'calls') not between 1 and 12
+ then raise exception 'Invalid command' using errcode='42501';end if;
+ if left(j::text,2) in ('00','44','88','cc') then
+    delete from app_private.skyway_portal_receipts where nonce in (
+       select nonce from app_private.skyway_portal_receipts
+       where expires_at<clock_timestamp()-interval '1 minute' order by expires_at limit 250 for update skip locked);
+ end if;
+ insert into app_private.skyway_portal_receipts(nonce,tx,player,subject,epoch,device_hash,expires_at)
+ values(j,pg_current_xact_id()::text,member,s,cv,h,expires);
+ perform set_config('request.jwt.claims',jsonb_build_object('iss',host,'sub',member,
+    'skyway_auth','pixel-portal-transaction-v1','jti',j)::text,true);
+ if auth.uid() is distinct from member then raise exception 'Unrecognized game identity' using errcode='42501';end if;
+ for item in select value from jsonb_array_elements(payload->'calls') loop
+    if jsonb_array_length(payload->'calls')>1 and coalesce(item->>'name','') not in (
+      'player_stats','player_profiles','player_unlocks','player_loadouts','extraction_catalog','is_admin',
+      'get_admin_role','get_player_progression','get_my_pixel_identity','get_player_account_preferences','get_mastery_profile')
+    then raise exception 'Submit this command separately' using errcode='22023';end if;
+    out_item:=app_private.skyway_portal_call(member,device,item);
+    answers:=answers||jsonb_build_array(out_item);
+ end loop;
+ if not app_private.skyway_portal_live(member,j) or clock_timestamp()>=expires
+ then raise exception 'Game session expired' using errcode='42501';end if;
+ perform set_config('request.jwt.claims',coalesce(nullif(prior,''),'{}'),true);
+ return jsonb_build_object('state','ok','answers',answers);
+end $portal$;
+
+revoke all on function app_private.skyway_portal(jsonb,jsonb) from public,anon,anonymous,authenticated,skyway_server_runtime,skyway_server_api;
+grant execute on function app_private.skyway_portal(jsonb,jsonb) to skyway_server_api;
+do $verify$
+begin
+ if exists(select 1 from pg_proc p where p.pronamespace='app_private'::regnamespace
+   and p.proname like 'skyway_portal%' and (has_function_privilege('authenticated',p.oid,'execute')
+    or has_function_privilege('anon',p.oid,'execute') or has_function_privilege('anonymous',p.oid,'execute')
+    or (p.proname='skyway_portal') is distinct from has_function_privilege('skyway_server_runtime',p.oid,'execute')))
+   or has_table_privilege('skyway_server_runtime','app_private.skyway_portal_receipts','select,insert,update,delete')
+ then raise exception 'Portal grants changed';end if;
+end $verify$;
+commit;

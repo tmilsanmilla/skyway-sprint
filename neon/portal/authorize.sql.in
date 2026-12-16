@@ -1,0 +1,81 @@
+-- Pixel Pulse verifies its own active session. Only the existing Skyway
+-- server may submit a short, verified command. Native callers and their
+-- role, runtime rules, sessions, and Data API grants stay unchanged.
+begin;
+set local lock_timeout='3s';
+set local statement_timeout='20s';
+do $install$
+begin
+ if current_user<>'neondb_owner' or current_database()<>'neondb'
+  or not pg_has_role('skyway_server_runtime','skyway_server_api','USAGE')
+  or not exists(select from pg_roles where rolname='skyway_server_runtime' and not (rolsuper or rolcreaterole or rolcreatedb or rolreplication or rolbypassrls))
+  or not exists(select 1 from pg_proc where oid='app_private.pixel_runtime_admitted()'::regprocedure and md5(prosrc)='8ae71ab44c4495a341ced33bf9648ced' and prosecdef)
+  or not exists(select 1 from pg_proc where oid='public.register_player_device(text,text)'::regprocedure and md5(prosrc)='d6eaa201f134880f7d5c7815e3d60084' and prosecdef)
+  or to_regclass('app_private.skyway_portal_receipts') is not null
+ then raise exception 'Portal preconditions changed. Check original runtime before installing.';end if;
+ if exists(select 1 from (values
+-- SIGNATURES
+ ) as r(signature,arg_hash) left join pg_proc p on p.oid=to_regprocedure(r.signature)
+ where p.oid is null or not p.prosecdef or p.proowner<>'neondb_owner'::regrole
+  or md5(pg_get_function_identity_arguments(p.oid))<>r.arg_hash
+  or not has_function_privilege('authenticated',p.oid,'execute')
+  or (p.prosrc not ilike '%require_pixel_runtime%' and p.prosrc not ilike '%pixel_runtime_admitted%'))
+ then raise exception 'A Skyway action or the authenticated grant changed';end if;
+end $install$;
+
+-- This ledger is private, has no access tokens and contains no payloads.
+-- Each receipt is usable only in its original transaction. Rolling that
+-- transaction back also rolls back every associated game effect.
+create table app_private.skyway_portal_receipts(
+ nonce uuid primary key,
+ tx text not null,
+ player uuid not null,
+ subject uuid not null,
+ epoch bigint not null,
+ device_hash bytea not null,
+ expires_at timestamptz not null
+);
+create index skyway_portal_receipt_ends on app_private.skyway_portal_receipts(expires_at);
+revoke all on table app_private.skyway_portal_receipts from public,anon,anonymous,authenticated,skyway_server_api,skyway_server_runtime;
+alter table app_private.skyway_portal_receipts enable row level security;
+
+create function app_private.skyway_portal_live(u uuid, j uuid)
+ returns boolean language sql security definer stable set search_path='' as $live$
+ select session_user='skyway_server_runtime' and exists(
+   select from app_private.skyway_portal_receipts r
+    join app_private.pixel_links l on l.user_id=r.player and l.subject=r.subject
+    join neon_auth."user" a on a.id=l.user_id
+   where r.tx=pg_current_xact_id()::text and r.nonce=j and r.player=u
+    and r.expires_at>clock_timestamp() and l.credential_version=r.epoch
+    and l.issuer='https://pixel-pulse-websites.vercel.app/api/sso'
+    and l.email_verified is true and a."emailVerified" is true
+    and app_private.pixel_native_admission(u)
+    and not app_private.has_active_ban(u,'account',null)
+    and not exists(select from public.player_devices d where d.token_hash=r.device_hash
+         and app_private.has_active_ban(u,'device',d.id))
+ );
+$live$;
+revoke all on function app_private.skyway_portal_live(uuid,uuid) from public,anon,anonymous,authenticated,skyway_server_api,skyway_server_runtime;
+
+-- This is the installed Track and Field function with one new, scoped
+-- branch. A native JWT or a Data API client cannot mint the transaction.
+CREATE OR REPLACE FUNCTION app_private.pixel_runtime_admitted()
+ RETURNS boolean
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare claims jsonb:=auth.jwt();u uuid:=auth.uid();stamp numeric:=extract(epoch from clock_timestamp());cv numeric;
+begin
+ if u is null or jsonb_typeof(claims)<>'object' or claims->>'sub' is distinct from u::text then return false;end if;
+ if claims->>'iss'='https://ep-tiny-tooth-ax0800jo.neonauth.c-4.us-east-2.aws.neon.tech' then
+   if claims?'skyway_auth' or claims?'pixel_subject' or claims?'pixel_session_hash' or claims?'pixel_credential_version' then return false;end if;
+   return app_private.pixel_native_admission(u);
+ end if;
+ if claims->>'iss'='https://pixel-pulse-websites.vercel.app/api/sso' and
+    claims->>'skyway_auth'='pixel-portal-transaction-v1' and session_user='skyway_server_runtime' then
+   return app_private.skyway_portal_live(u,(claims->>'jti')::uuid);
+ end if;
+ return false;
+exception when invalid_text_representation or numeric_value_out_of_range then return false;
+end $function$;

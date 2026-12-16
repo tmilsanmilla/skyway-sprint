@@ -1,0 +1,40 @@
+-- Direct table requests are fixed projections at the same player boundary
+-- as the game's authenticated RLS policies. All other commands call the
+-- original typed functions, including their role, ban, and gameplay checks.
+create function app_private.skyway_portal_call(u uuid, device text, cmd jsonb)
+ returns jsonb language plpgsql security definer set search_path='' as $call$
+declare op text:=cmd->>'name';args jsonb:=cmd->'args';answer jsonb;
+begin
+ if u is null or u is distinct from auth.uid() or
+   jsonb_typeof(cmd) is distinct from 'object' or cmd-array['name','args']<>'{}'::jsonb or
+   jsonb_typeof(args) is distinct from 'object' or jsonb_typeof(cmd->'name') is distinct from 'string'
+ then raise exception 'Invalid Skyway command' using errcode='22023';end if;
+ perform app_private.require_pixel_runtime();
+ if op='award_completed_run' then op:='award_completed_run_v2';end if;
+ case
+    when op='player_stats' and args='{}'::jsonb then
+      select jsonb_build_object('total_gems',s.total_gems,'high_score',s.high_score,'stardust',s.stardust)
+      into answer from public.player_stats s where s.user_id=u;
+    when op='player_profiles' and args='{}'::jsonb then
+      select jsonb_build_object('username',p.username,'username_changed_at',p.username_changed_at)
+      into answer from public.player_profiles p where p.user_id=u;
+    when op='player_unlocks' and args='{}'::jsonb then
+      select coalesce(jsonb_agg(jsonb_build_object('item_key',i.item_key,'item_type',i.item_type,'rarity',i.rarity)),'[]')
+      into answer from public.player_unlocks i where i.user_id=u;
+    when op='player_loadouts' and args='{}'::jsonb then
+      select to_jsonb(l) into answer from public.player_loadouts l where l.user_id=u;
+    when op='extraction_catalog' and args='{}'::jsonb then
+      select coalesce(jsonb_agg(jsonb_build_object('item_key',i.item_key,'item_type',i.item_type,
+       'rarity',i.rarity,'display_name',i.display_name,'extractable',i.extractable)),'[]')
+      into answer from public.extraction_catalog i where i.active;
+    when op='register_player_device' and args='{}'::jsonb then
+      -- No browser-supplied installation, device, or override is accepted.
+      if not has_function_privilege('authenticated','public.register_player_device(text,text)'::regprocedure,'execute')
+      then raise exception 'Installation checks unavailable' using errcode='42501';end if;
+      answer:=public.register_player_device(device,'Pixel Pulse');
+-- ALLOWED_COMMANDS
+    else raise exception 'Unsupported Skyway action' using errcode='22023';
+ end case;
+ return answer;
+end $call$;
+revoke all on function app_private.skyway_portal_call(uuid,text,jsonb) from public,anon,anonymous,authenticated,skyway_server_api,skyway_server_runtime;

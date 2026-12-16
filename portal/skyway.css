@@ -1,0 +1,26 @@
+.skyway-strip{box-sizing:border-box;display:flex;gap:clamp(8px,2.6vw,26px);align-items:center;padding:0 clamp(8px,3vw,28px);height:48px;font:650 clamp(11px,2.8vw,14px)/1.1 system-ui,sans-serif;white-space:nowrap;margin:0;color:#cddce9;background:#081525;border-bottom:1px solid #23364f;position:relative;z-index:4;letter-spacing:-.012em}
+.skyway-strip a{color:inherit;text-decoration:none}
+.skyway-strip a:hover,.skyway-strip a:focus-visible{color:white;text-decoration:underline}
+.skyway-strip .skyway-home{margin-right:auto;font-weight:850;color:#fff}
+.skyway-home i{font:800 1.5em/1 system-ui;vertical-align:-1px;color:#7df9e6}
+.skyway-strip [data-pixel-game]{max-width:36vw;overflow:hidden;text-overflow:ellipsis}
+.portal-gate{display:grid;place-items:center;padding:1.5rem;min-height:calc(100dvh - 48px);background:linear-gradient(155deg,#0a2036 0%,#112037 55%,#231f46);font-family:system-ui,sans-serif;color:white}
+.portal-gate section{width:min(31rem,100%);padding:clamp(20px,5vw,44px);border-radius:20px;background:#081525e6;border:1px solid #345067;box-shadow:0 12px 54px #07082038}
+.portal-gate h1{font-size:clamp(24px,5vw,36px);font-weight:820;line-height:1.08;letter-spacing:-.04em;margin:8px 0 12px}
+.portal-gate p{color:#b4c9dd;margin-bottom:20px;line-height:1.5;font-size:15px}
+.portal-label{letter-spacing:.16em;font-weight:850;color:#75efcc;font-size:11px}
+.portal-gate .portal-action,.portal-gate .portal-alt,.auth-card .portal-action{cursor:pointer;display:block;text-align:center;padding:13px 12px;width:100%;border-radius:10px;color:#071827;background:#84fccc;text-decoration:none;font-size:15px;font-weight:750}
+.portal-gate .portal-alt{color:#dee9fb;background:#182e45;margin-top:.6rem}
+.portal-gate a:hover,.portal-gate button:hover{filter:brightness(1.1)}
+.portal-progress{display:block;overflow:hidden;height:4px;background:#2b4662;border-radius:12px;margin-top:20px}
+.portal-progress:before{content:"";display:block;background:#84fccc;width:42%;height:100%;animation:crossing 1s ease alternate infinite}
+@keyframes crossing{from{transform:translateX(0)}to{transform:translateX(140%)}}
+@media(prefers-reduced-motion:reduce){.portal-progress:before{animation:none}}
+@media(max-width:520px){.skyway-strip [data-pixel-game]{max-width:22vw}.skyway-strip{justify-content:space-between}.skyway-home i{display:none}}
+
+#skyway .auth-shell .auth-card,#skyway .portal-gate section{background:#f5f9ff;color:#000;border-color:#fff}
+#skyway .auth-card button,#skyway .auth-card h1,#skyway .auth-card p,#skyway .auth-card small,#skyway .portal-gate :is(h1,p,a,button,.portal-label){color:#000;text-shadow:none}
+#skyway .auth-card .guest-button,#skyway .portal-gate .portal-alt{background:#dbebfa;border-color:#adbed5}
+#skyway .auth-card .portal-action,#skyway .portal-gate .portal-action{background:#85f5cf;border:1px solid #48ceaa}
+#skyway .auth-card [role=alert],#skyway .portal-gate [role=alert]{color:#b10f26}
+#skyway .auth-card .auth-logo{background:#0c3244;color:#85f5cf}
