@@ -280,8 +280,21 @@ function legitimate(raw: unknown, stamp: Proof) {
     hex(raw.native.version)
   );
 }
-const portalSQL =
-  "select app_private.skyway_portal($1::jsonb,$2::jsonb) as result";
+// One parameterized statement per signed operation. The setting must be
+// local to this transaction and set by the service role. The database
+// independently binds the claim to the locked account and one-use receipt.
+const portalSQL = `with portal_context as materialized (
+  select pg_catalog.set_config('request.jwt.claims',
+    case $1::jsonb->>'kind'
+      when 'game' then pg_catalog.jsonb_build_object(
+        'iss','https://pixel-pulse-websites.vercel.app/api/sso',
+        'sub',$1::jsonb->>'player','skyway_auth','pixel-portal-transaction-v1',
+        'jti',$2::jsonb->>'nonce')::text
+      when 'availability' then '{"scope":"pixel-check"}'
+      else '{}' end,true) as request_scope
+)
+select app_private.skyway_portal($1::jsonb,$2::jsonb) as result
+from portal_context where request_scope is not null`;
 const guestSQL =
   "select app_private.check_guest_device($1::text,$2::text,$3::text) as result";
 export function createHostedSkyway(options: Options = {}) {
