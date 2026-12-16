@@ -9,7 +9,7 @@ export const native=async()=>{
   const cluster=await localPostgres(process.env.SKYWAY_TEST_PG_BIN);
   let client;
   try{
-    for(const file of ['fixture.sql','../skyway-portal.sql','../skyway-portal-context.sql']){
+    for(const file of ['fixture.sql','../skyway-portal.sql','../skyway-portal-context.sql','../skyway-portal-readiness.sql','../skyway-portal-init.sql']){
       const body=readFileSync(new URL(file,import.meta.url),'utf8');
       try{await cluster.exec(body)}catch(error){
         if(error.position)console.error(file,body.slice(Math.max(0,error.position-74),Number(error.position)+115));

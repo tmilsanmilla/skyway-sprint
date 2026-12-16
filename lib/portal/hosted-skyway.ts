@@ -285,15 +285,23 @@ function legitimate(raw: unknown, stamp: Proof) {
 // Only the original service role sets a temporary game context. It uses
 // both statements in one transaction on the same backend. The
 // privileged operation checks the original owner, device and fresh receipt.
+// The materialized dependency first loads the Neon identity reader while
+// the connection is empty. It must finish before setting the actor context.
 // No claims may survive a commit, an aborted request, or a pooled connection.
-const contextSQL = `select pg_catalog.set_config('request.jwt.claims',
+const contextSQL = `with identity_reader as materialized (
+  select app_private.skyway_portal('{"kind":"initialize"}'::jsonb,
+    pg_catalog.jsonb_build_object('operation','initialize',
+      'nonce',$2::jsonb->'nonce','issued',$2::jsonb->'issued','until',$2::jsonb->'until')) as status
+)
+select pg_catalog.set_config('request.jwt.claims',
     case $1::jsonb->>'kind'
       when 'game' then pg_catalog.jsonb_build_object(
         'iss','https://pixel-pulse-websites.vercel.app/api/sso',
         'sub',$1::jsonb->>'player','skyway_auth','pixel-portal-transaction-v1',
         'jti',$2::jsonb->>'nonce')::text
       when 'availability' then '{"scope":"pixel-check"}'
-      else '{}' end,true) is not null as initialized`;
+      else '{}' end,true) is not null as initialized
+from identity_reader where status='{"initialized":true}'::jsonb`;
 const portalSQL = `select app_private.skyway_portal($1::jsonb,$2::jsonb) as result`;
 const guestSQL =
   "select app_private.check_guest_device($1::text,$2::text,$3::text) as result";

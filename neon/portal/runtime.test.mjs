@@ -198,7 +198,7 @@ test("The subject and nonce in a gameplay transaction must match the checked own
  const a=await db.player(),b=await db.player();
  const payload={kind:'game',player:a.id,calls:[{name:'player_stats',args:{}}]};
  const token=proof(a,'game');
- for(const altered of [contextSQL.replace("$1::jsonb->>'player'","'"+b.id+"'"),contextSQL.replace("$2::jsonb->>'nonce'","coalesce('"+randomUUID()+"',$2::jsonb->>'nonce')")]){
+ for(const altered of [contextSQL.replace("$1::jsonb->>'player'","'"+b.id+"'"),contextSQL.replace("$2::jsonb->>'nonce'","'"+randomUUID()+"'")]){
    assert.notEqual(altered,contextSQL);
    await assert.rejects(db.transact([payload,token],altered),deny);
    assert.equal((await db.client.query("select nullif(current_setting('request.jwt.claims',true),'') is null as empty")).rows[0].empty,true);
@@ -206,4 +206,26 @@ test("The subject and nonce in a gameplay transaction must match the checked own
  }
  assert.equal((await db.invoke(payload,token)).state,'ok');
  await assert.rejects(db.invoke(payload,token),{code:'23505'});
+});
+
+test('Fresh sessions initialize the Neon reader before any game claim and never reuse an ambient identity',async()=>{
+ assert.match(contextSQL,/^with identity_reader as materialized/i);
+ assert.ok(contextSQL.indexOf('"kind":"initialize"') < contextSQL.indexOf("set_config"));
+ const other=await db.cluster.connect('skyway_server_runtime');
+ try {
+   const setup=[{kind:'initialize'},proof(null,'initialize',{epoch:undefined})];
+   assert.deepEqual((await other.query(portalSQL,setup)).rows,[{result:{initialized:true}}]);
+   const read=()=>db.transact([{kind:'availability'},proof(null,'availability')],contextSQL,other);
+   assert.equal((await read()).rows[0].result.ready,true);
+   assert.equal((await read()).rows[0].result.ready,true);
+   await other.query("select set_config('request.jwt.claims',$1,false)",[JSON.stringify({sub:first.id})]);
+   await assert.rejects(read,{code:'42501'});
+ }finally{await other.end()}
+});
+test('Initialization accepts no player, rejects expired proof, never creates a receipt',async()=>{
+ const count=()=>db.value("select count(*)::int from app_private.skyway_portal_receipts");
+ const start=await count();
+ for(const token of [proof(first,'initialize'),proof(null,'initialize',{until:Date.now()-1}),proof(null,'session')])
+   await assert.rejects(db.client.query(portalSQL,[{kind:'initialize'},token]),{code:'42501'});
+ assert.equal(await count(),start);
 });
