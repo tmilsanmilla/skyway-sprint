@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { neon } from "@neondatabase/serverless";
+import { runPortal, servicePool, serviceOptions } from "./skyway-store.mjs";
 const host = "skyway-device-video-game-coder.vercel.app";
 const path = "/api/skyway/hosted";
 const endpoint = "https://" + host + path;
@@ -83,29 +84,19 @@ function originalDatabase() {
   const uri = process.env.NEON_SERVER_DATABASE_URL?.trim();
   if (!uri) throw Error("Missing game storage.");
   const url = new URL(uri);
-  if (
-    !["postgresql:", "postgres:"].includes(url.protocol) ||
-    url.username !== "skyway_server_runtime" ||
-    url.pathname !== "/neondb" ||
-    (url.port && url.port !== "5432") ||
-    ![
-      "ep-tiny-tooth-ax0800jo.c-4.us-east-2.aws.neon.tech",
-      "ep-tiny-tooth-ax0800jo-pooler.c-4.us-east-2.aws.neon.tech",
-    ].includes(url.hostname)
-  )
-    throw Error("Skyway storage unavailable.");
+  serviceOptions(url);
   const sql = neon(uri);
   return async (statement: string, params: unknown[]) => {
     if (statement === guestSQL) return sql.query(guestSQL, params);
     if (statement !== portalSQL || params.length !== 2)
       throw Error("Unexpected Skyway operation.");
-    const [scope, rows] = await sql.transaction([
-      sql.query(contextSQL, params),
-      sql.query(portalSQL, params),
-    ]);
-    if (scope.length !== 1 || scope[0].initialized !== true)
-      throw Error("Missing game context.");
-    return rows;
+    return runPortal(
+      servicePool(url),
+      contextSQL,
+      portalSQL,
+      params,
+      params[0] === '{"kind":"availability"}',
+    );
   };
 }
 const hex = (s: unknown): s is string =>
@@ -291,8 +282,8 @@ function legitimate(raw: unknown, stamp: Proof) {
     hex(raw.native.version)
   );
 }
-// Only the original service role sets a temporary game context. Neon sends
-// both statements in a single HTTP transaction, on a single backend. The
+// Only the original service role sets a temporary game context. It uses
+// both statements in one transaction on the same backend. The
 // privileged operation checks the original owner, device and fresh receipt.
 // No claims may survive a commit, an aborted request, or a pooled connection.
 const contextSQL = `select pg_catalog.set_config('request.jwt.claims',

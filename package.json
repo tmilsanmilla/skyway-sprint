@@ -23,6 +23,7 @@
     "jose": "6.2.9",
     "next": "16.3.8",
     "openid-client": "6.8.1",
+    "pg": "8.21.0",
     "react": "19.2.6",
     "react-dom": "19.2.6"
   },
@@ -36,7 +37,6 @@
     "@vitejs/plugin-rsc": "0.5.26",
     "eslint": "9.39.4",
     "eslint-config-next": "16.3.8",
-    "pg": "8.21.0",
     "supabase": "^2.116.0",
     "tailwindcss": "4.2.1",
     "typescript": "5.9.3",
