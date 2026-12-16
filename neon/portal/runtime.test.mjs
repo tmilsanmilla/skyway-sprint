@@ -2,7 +2,7 @@ import {readFileSync} from "node:fs";
 import assert from 'node:assert/strict';
 import {before,after,test} from 'node:test';
 import {randomUUID} from 'node:crypto';
-import {native,proof,portalSQL} from './test-app.mjs';
+import {native,proof,portalSQL,contextSQL} from './test-app.mjs';
 let db,first,second;
 before(async()=>{db=await native();first=await db.player();second=await db.player()});
 after(async()=>await db?.close());
@@ -33,7 +33,7 @@ test('settings survive a new database client, stale saves cannot overwrite',asyn
  const fresh=await db.cluster.connect("skyway_server_runtime");
  try{
   const payload={kind:"game",player:first.id,calls:[{name:"get_player_account_preferences",args:{p_expected_user:first.id}}]};
-  const saved=(await fresh.query(portalSQL,[payload,proof(first,'game')])).rows[0].result;
+  const saved=(await db.transact([payload,proof(first,'game')],contextSQL,fresh)).rows[0].result;
   assert.deepEqual(saved.answers,[save]);assert.equal(saved.answers[0].soundtrack,'jazz');
  }finally{await fresh.end()}
  await assert.rejects(rpc(first,"set_player_account_preferences",pref(first)));
@@ -187,8 +187,8 @@ test("a retired authenticated grant also closes the hosted gameplay command",asy
 test("The restricted Neon setting runs only at ordinary service scope",async()=>{
  const src=await db.value("select prosrc from pg_proc where oid='app_private.skyway_portal(jsonb,jsonb)'::regprocedure");
  assert.doesNotMatch(src,/set_config|set\s+request[.]/i);
- assert.match(portalSQL,/as materialized/i);
- assert.match(portalSQL,/request\.jwt\.claims/);
+ assert.doesNotMatch(portalSQL,/set_config/);
+ assert.match(contextSQL,/request\.jwt\.claims/);
  await assert.rejects(db.client.query('select app_private.skyway_portal($1,$2)',[{kind:'availability'},proof(null,'availability')]),/Runtime check unavailable/);
  assert.equal((await db.invoke({kind:'availability'},proof(null,'availability'))).ready,true);
  const result=await db.client.query("select nullif(current_setting('request.jwt.claims',true),'') is null as empty");
@@ -198,9 +198,10 @@ test("The subject and nonce in a gameplay transaction must match the checked own
  const a=await db.player(),b=await db.player();
  const payload={kind:'game',player:a.id,calls:[{name:'player_stats',args:{}}]};
  const token=proof(a,'game');
- for(const altered of [portalSQL.replace("$1::jsonb->>'player'","'"+b.id+"'"),portalSQL.replace("$2::jsonb->>'nonce'","'"+randomUUID()+"'")]){
-   assert.notEqual(altered,portalSQL);
-   await assert.rejects(db.client.query(altered,[payload,token]),deny);
+ for(const altered of [contextSQL.replace("$1::jsonb->>'player'","'"+b.id+"'"),contextSQL.replace("$2::jsonb->>'nonce'","coalesce('"+randomUUID()+"',$2::jsonb->>'nonce')")]){
+   assert.notEqual(altered,contextSQL);
+   await assert.rejects(db.transact([payload,token],altered),deny);
+   assert.equal((await db.client.query("select nullif(current_setting('request.jwt.claims',true),'') is null as empty")).rows[0].empty,true);
    assert.equal(await db.value('select count(*)::int from app_private.skyway_portal_receipts where nonce=$1',[token.nonce]),0);
  }
  assert.equal((await db.invoke(payload,token)).state,'ok');

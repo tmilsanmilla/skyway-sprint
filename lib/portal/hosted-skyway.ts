@@ -95,7 +95,18 @@ function originalDatabase() {
   )
     throw Error("Skyway storage unavailable.");
   const sql = neon(uri);
-  return (statement: string, params: unknown[]) => sql.query(statement, params);
+  return async (statement: string, params: unknown[]) => {
+    if (statement === guestSQL) return sql.query(guestSQL, params);
+    if (statement !== portalSQL || params.length !== 2)
+      throw Error("Unexpected Skyway operation.");
+    const [scope, rows] = await sql.transaction([
+      sql.query(contextSQL, params),
+      sql.query(portalSQL, params),
+    ]);
+    if (scope.length !== 1 || scope[0].initialized !== true)
+      throw Error("Missing game context.");
+    return rows;
+  };
 }
 const hex = (s: unknown): s is string =>
   typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
@@ -280,21 +291,19 @@ function legitimate(raw: unknown, stamp: Proof) {
     hex(raw.native.version)
   );
 }
-// One parameterized statement per signed operation. The setting must be
-// local to this transaction and set by the service role. The database
-// independently binds the claim to the locked account and one-use receipt.
-const portalSQL = `with portal_context as materialized (
-  select pg_catalog.set_config('request.jwt.claims',
+// Only the original service role sets a temporary game context. Neon sends
+// both statements in a single HTTP transaction, on a single backend. The
+// privileged operation checks the original owner, device and fresh receipt.
+// No claims may survive a commit, an aborted request, or a pooled connection.
+const contextSQL = `select pg_catalog.set_config('request.jwt.claims',
     case $1::jsonb->>'kind'
       when 'game' then pg_catalog.jsonb_build_object(
         'iss','https://pixel-pulse-websites.vercel.app/api/sso',
         'sub',$1::jsonb->>'player','skyway_auth','pixel-portal-transaction-v1',
         'jti',$2::jsonb->>'nonce')::text
       when 'availability' then '{"scope":"pixel-check"}'
-      else '{}' end,true) as request_scope
-)
-select app_private.skyway_portal($1::jsonb,$2::jsonb) as result
-from portal_context where request_scope is not null`;
+      else '{}' end,true) is not null as initialized`;
+const portalSQL = `select app_private.skyway_portal($1::jsonb,$2::jsonb) as result`;
 const guestSQL =
   "select app_private.check_guest_device($1::text,$2::text,$3::text) as result";
 export function createHostedSkyway(options: Options = {}) {
@@ -421,6 +430,24 @@ export function createHostedSkyway(options: Options = {}) {
       return response(200, result);
     } catch (error) {
       const code = object(error) ? error.code : null;
+      // Only verified, server-only probes emit a category. Production
+      // requests never log a payload, player, URL, SQL text or exception.
+      if (verified.operation === "availability") {
+        const mark =
+          error instanceof Error &&
+          error.message === "Runtime check unavailable"
+            ? "context"
+            : code === "42501"
+              ? "permission"
+              : code === "P0001"
+                ? "database"
+                : code === "40001"
+                  ? "serialization"
+                  : code === "23505"
+                    ? "duplicate"
+                    : "unavailable";
+        console.warn("skyway:availability/" + mark);
+      }
       if (code === "42501") return response(403, { state: "denied" });
       if (code === "23505" || code === "40001" || code === "P0001")
         return response(409, { state: "conflict" });

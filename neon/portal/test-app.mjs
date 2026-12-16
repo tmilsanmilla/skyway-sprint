@@ -2,8 +2,9 @@ import {readFileSync} from 'node:fs';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {localPostgres} from './fixture.mjs';
 // Use the exact parameterized query emitted by the game service.
-export const portalSQL=readFileSync(new URL('../../lib/portal/hosted-skyway.ts',import.meta.url),'utf8')
-  .split('const portalSQL = `')[1].split('`;')[0];
+const source=readFileSync(new URL('../../lib/portal/hosted-skyway.ts',import.meta.url),'utf8');
+export const portalSQL=source.split('const portalSQL = `')[1].split('`;')[0];
+export const contextSQL=source.split('const contextSQL = `')[1].split('`;')[0];
 export const native=async()=>{
   const cluster=await localPostgres(process.env.SKYWAY_TEST_PG_BIN);
   let client;
@@ -18,7 +19,17 @@ export const native=async()=>{
     client=await cluster.connect('skyway_server_runtime');
     const query=async(sql,args=[])=>(await cluster.query(sql,args)).rows;
     const value=async(sql,args=[])=>Object.values((await query(sql,args))[0])[0];
-    const invoke=async(payload,proof)=> (await client.query(portalSQL,[payload,proof])).rows[0].result;
+    const transact=async(args,setup=contextSQL,connection=client)=>{
+      await connection.query('begin');
+      try{
+        const scope=await connection.query(setup,args);
+        if(scope.rows[0]?.initialized!==true)throw Error('context not scoped');
+        const rows=await connection.query(portalSQL,args);
+        await connection.query('commit');
+        return rows;
+      } catch(error) {await connection.query('rollback');throw error}
+    };
+    const invoke=async(payload,proof)=> (await transact([payload,proof])).rows[0].result;
     const player=async(link=true)=>{
       const sub=randomUUID(),name="rider"+sub.slice(0,7),address=name+"@example.invalid",device=randomBytes(32).toString('hex');
       const id=await value('insert into neon_auth."user"(name,email,"emailVerified") values($1,$2,true) returning id',[name,address]);
@@ -29,7 +40,7 @@ export const native=async()=>{
       if(link)await query("insert into app_private.pixel_links values('https://pixel-pulse-websites.vercel.app/api/sso',$1,$2,$3,$4,true,3,6)",[sub,id,name,address]);
       return {sub,name,id,address,device};
     };
-    return {query,value,player,invoke,cluster,client,close:async()=>{try{await client.end()}finally{await cluster.close()}}};
+    return {query,value,player,invoke,transact,cluster,client,close:async()=>{try{await client.end()}finally{await cluster.close()}}};
   }catch(error){await client?.end();await cluster.close();throw error}
 };
 export function proof(player,operation,options={}){
